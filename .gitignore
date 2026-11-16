@@ -43,7 +43,6 @@ scripts/*.wav
 
 # Per-run output of scripts/verify.py -- a local verification record, not a repo artifact.
 verification.json
-TASKS.md
 bin-verify*/
 
 # Operational task lists, evidence and coordination remain owner-local.
@@ -52,3 +51,10 @@ bin-verify*/
 /native/Haven.Desktop.Tests/TestResults/
 /native/Haven.Android/session_contract/dotnet-tests/bin/
 /native/Haven.Android/session_contract/dotnet-tests/obj/
+# Owner-private attachments and local execution ledgers never belong in a
+# tracked source release or a public bundle.
+.codex-remote-attachments/
+docs/gap-closure-*.md
+
+# Owner-local operational ledger, excluded from tracked release.
+/TASKS.md

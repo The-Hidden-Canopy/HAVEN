@@ -100,7 +100,11 @@ Field notes, from `ModelManifest` and `ModelManifest.from_dict`:
 - **`endpoint`**, when set, must be `http://` or `https://`. A manifest can
   be file-based (`files` populated, `endpoint` null), endpoint-based
   (`endpoint` set, `files` can be empty), or both (local tokenizer/config
-  files plus a remote inference endpoint -- a legitimate topology).
+  files plus an endpoint). The reference runtime treats external endpoints as
+  metadata only: loading for inference requires a literal loopback address.
+  `localhost`, wildcard binds, DNS aliases, and hosted APIs are rejected as
+  non-loopback so model context and proprietary artifacts cannot leave the
+  installation by default.
 - **`backend`** must name a backend the household actually has registered
   (see the reference set below). This is the one field that is *not*
   capability-routed: `resolve()` never looks at it, but *loading* the
@@ -125,9 +129,12 @@ shortcut:
    synthesizes one; you don't have to hand-write `haven-model.json` for
    these common shapes, but writing one explicitly is always more precise.
 3. **Register External** -- `register_endpoint(endpoint_url, manifest_url=...)`.
-   For a model you serve yourself (your own inference server, a hosted API),
-   point at that endpoint; if you don't supply a manifest URL, HAVEN
-   synthesizes a minimal one and marks it unverified.
+   Registration records endpoint metadata and may inspect a manifest, but it
+   does not grant permission to send inference data there. Non-loopback
+   registration does not even probe the endpoint; it becomes
+   `BOUNDARY_BLOCKED`. The reference runtime loads only literal loopback
+   adapters. A future remote projection needs a separately approved,
+   allowlisted redaction contract.
 
 **Inspect-before-install is structural, not a UI courtesy**: `inspect_url`
 fetches and validates *only* the manifest bytes. No download of `files`
@@ -174,6 +181,7 @@ never collapse into a generic "unavailable":
 | `HASH_MISMATCH` | bytes on disk don't match the declared sha256 |
 | `LICENSE_UNKNOWN` | no license declared and the deployment requires one |
 | `BACKEND_MISSING` | no loader plugin registered for `backend` |
+| `BOUNDARY_BLOCKED` | inference would cross HAVEN's local proprietary-data boundary |
 | `LOAD_FAILED` | the backend's `load()` raised |
 | `UNREACHABLE` | an endpoint didn't answer at registration time |
 
@@ -207,6 +215,13 @@ Everything past that (a `chat()` method, a `transcribe()` method, whatever
 your model kind needs) is your handle's own API; HAVEN's manager only ever
 calls `load` and `unload` on it.
 
+Backend authors must keep model artifacts, prompts, evidence, and capability
+payloads local. Do not hide a remote destination in backend configuration; if
+an adapter has an endpoint, carry it in the descriptor so the local-only
+boundary can reject non-loopback inference. A remote projection requires a
+separately reviewed, allowlisted redaction contract and is not enabled by
+implementing `ModelBackend` alone.
+
 Register your backend by name:
 
 ```python
@@ -227,16 +242,16 @@ caller has to catch blind.
 `haven/models/backends/`:
 
 - **`http.py`** (`HttpModelBackend`) -- fully real, stdlib-only, always
-  active. This is the backend to read first: it's the shortest complete
-  example of the contract. It loads `ENDPOINT` descriptors and speaks a
-  minimal JSON envelope (`POST {endpoint}/chat`, `/complete`,
-  `/{capability_method}`), normalizing several response shapes (a bare
-  `{"text": ...}`, OpenAI-chat-ish `choices[0].message.content`,
+  active for literal loopback adapters. This is the backend to read first:
+  it's the shortest complete example of the contract. It loads `ENDPOINT`
+  descriptors and speaks a minimal JSON envelope (`POST {endpoint}/chat`,
+  `/complete`, `/{capability_method}`), normalizing several response shapes
+  (a bare `{"text": ...}`, OpenAI-chat-ish `choices[0].message.content`,
   completion-ish `choices[0].text`, or a bare JSON string) into one
   `ChatResult`/`InferenceResult` before HAVEN ever sees output. Anything it
   can't recognize becomes a `BackendConnectionError` naming the shape --
-  never a guess. If you're wrapping a remote HTTP API, extend or mirror this
-  one rather than starting from scratch.
+  never a guess. Non-loopback inference is blocked; a future remote HTTP
+  adapter needs its own reviewed privacy boundary.
 - **`transformers_backend.py`**, **`llama_cpp_backend.py`**,
   **`onnx_backend.py`** -- lazy backends: each only activates when its
   runtime is actually importable in the environment, and reports
@@ -265,6 +280,7 @@ registration path for "official" versus "third-party" backends.
       registered -- or ship your own `ModelBackend` alongside the manifest.
 - [ ] You've run `inspect_url` (or the equivalent local check) yourself
       before telling anyone else to install from your URL.
-- [ ] If you're publishing an endpoint model, the endpoint answers requests
-      in the shape your chosen backend expects (see `http.py` above for the
-      shapes the reference HTTP backend accepts).
+- [ ] If you're publishing a local endpoint model, the endpoint is a literal
+      loopback address and answers requests in the shape your chosen backend
+      expects (see `http.py` above for the shapes the reference HTTP backend
+      accepts). Hosted inference is not admitted by the reference runtime.

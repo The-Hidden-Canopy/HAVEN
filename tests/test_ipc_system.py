@@ -140,6 +140,11 @@ def test_backup_lifecycle_create_list_restore_delete(real_server) -> None:
     first = _dispatch(instance, "system.backup.create", {})
     assert first["result"]["ok"] is True
     first_id = first["result"]["backup"]["id"]
+    assert any(
+        event.event_type.value == "system_operation"
+        and dict(event.payload) == {"backup_id": first_id, "operation": "backup.create", "phase": "completed"}
+        for event in instance.director.store.events
+    )
     assert {"haven.json", "household.json", "enrolled_devices.json"} <= set(
         first["result"]["backup"]["files"]
     )
@@ -172,6 +177,11 @@ def test_backup_lifecycle_create_list_restore_delete(real_server) -> None:
 
     deleted = _dispatch(instance, "system.backup.delete", {"id": first_id})
     assert deleted["result"]["ok"] is True
+    assert any(
+        event.event_type.value == "system_operation"
+        and dict(event.payload) == {"backup_id": first_id, "operation": "backup.delete", "phase": "completed"}
+        for event in instance.director.store.events
+    )
     listed = _dispatch(instance, "system.backups", {})
     assert [entry["id"] for entry in listed["result"]["backups"]] == [second_id]
 
@@ -182,6 +192,18 @@ def test_backup_lifecycle_create_list_restore_delete(real_server) -> None:
         assert status["setup"]["preferences"]["voice"] is True
     finally:
         rebound.server_close()
+
+
+def test_system_audit_rejects_unbounded_values(real_server) -> None:
+    instance, _, _data_dir = real_server
+    for kwargs in (
+        {"operation": "backup.export", "backup_id": "safe", "phase": "completed"},
+        {"operation": "backup.create", "backup_id": "..\\outside", "phase": "completed"},
+        {"operation": "backup.create", "backup_id": "safe", "phase": "unknown"},
+    ):
+        with pytest.raises(ValueError):
+            instance.director.record_system_audit(**kwargs)
+    assert not any(event.event_type.value == "system_operation" for event in instance.director.store.events)
 
 
 def test_service_status_install_and_uninstall(real_server) -> None:

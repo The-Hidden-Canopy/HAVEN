@@ -198,6 +198,7 @@ class EventType(str, Enum):
     ACTION_AUTHORIZED = "action_authorized"
     ACTION_EXECUTED = "action_executed"
     ACTION_BLOCKED = "action_blocked"
+    SYSTEM_OPERATION = "system_operation"
 
 
 @dataclass(frozen=True)

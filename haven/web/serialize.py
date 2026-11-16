@@ -149,6 +149,8 @@ def event_to_dict(
         summary = f"Action executed on {device} (success={payload.get('success')})"
     elif event_type == EventType.ACTION_BLOCKED:
         summary = f"Action blocked on {device} ({payload.get('status')})"
+    elif event_type == EventType.SYSTEM_OPERATION:
+        summary = f"System operation {payload.get('operation')} ({payload.get('phase')})"
     else:
         summary = event_type.value
     return {

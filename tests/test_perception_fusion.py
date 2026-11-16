@@ -1,6 +1,7 @@
 """fuse_presence / fuse_context: noisy-OR combination, agreement required."""
 
 from datetime import datetime, timedelta, timezone
+import math
 
 import pytest
 
@@ -37,6 +38,51 @@ def test_single_source_passes_through_unchanged_confidence():
     fused = fuse_presence([only], source="perception.fused")
 
     assert fused.confidence == pytest.approx(0.6)
+
+
+@pytest.mark.parametrize("confidence", [0.0, 1.0])
+def test_sensor_confidence_unit_interval_boundaries_are_accepted(confidence):
+    state = PresenceState(
+        person_id="gerron", room_id="kitchen", present=True, observed_at=BASE_TIME, source="vision.cam",
+        confidence=confidence,
+    )
+
+    fused = fuse_presence([state], source="perception.fused")
+
+    assert fused.status == EvidenceStatus.OBSERVED
+    assert fused.confidence == confidence
+
+
+@pytest.mark.parametrize(
+    "confidence",
+    [-0.01, 1.01, math.nan, math.inf, -math.inf, "0.5", None, True],
+)
+def test_invalid_sensor_confidence_is_rejected_before_fusion(confidence):
+    state = PresenceState(
+        person_id="gerron", room_id="kitchen", present=True, observed_at=BASE_TIME, source="vision.cam",
+        confidence=0.5,
+    )
+    # Simulate malformed provider/deserialization evidence arriving after the
+    # typed object boundary. The fusion boundary must still fail closed.
+    object.__setattr__(state, "confidence", confidence)
+
+    with pytest.raises(ValueError, match="sensor confidence"):
+        fuse_presence([state], source="perception.fused")
+
+
+def test_invalid_sensor_confidence_cannot_produce_observed_or_authorizable_evidence():
+    first = PresenceState(
+        person_id="gerron", room_id="kitchen", present=True, observed_at=BASE_TIME, source="vision.cam",
+        confidence=0.9,
+    )
+    invalid = PresenceState(
+        person_id="gerron", room_id="kitchen", present=True, observed_at=BASE_TIME, source="thermal.sensor",
+        confidence=0.5,
+    )
+    object.__setattr__(invalid, "confidence", 1.2)
+
+    with pytest.raises(ValueError):
+        fuse_presence([first, invalid], source="perception.fused")
 
 
 def test_disagreeing_sources_raise_instead_of_picking_a_winner():

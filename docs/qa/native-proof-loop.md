@@ -1,6 +1,6 @@
 # Native operational proof loop
 
-Source: `HAVEN_Next_Phase_Engineering_Plan.docx` §3 (Priority 0). This is a
+Source: the owner-provided next-phase engineering plan §3 (Priority 0). This is a
 hands-on, interactive script — no substitute for it exists in the automated
 suites. The plan's own framing: "the code is ahead of hands-on validation.
 Product risk now concentrates in runtime lifecycle, focus, dialogs, event

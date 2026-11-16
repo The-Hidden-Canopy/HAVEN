@@ -700,16 +700,45 @@ class DesktopShell:
             if configured:
                 native = Path(configured)
             else:
-                native = (
-                    Path(__file__).resolve().parents[2]
+                root = Path(__file__).resolve().parents[2]
+                candidates = (
+                    root / "native" / "Haven.Desktop.exe",
+                    root
+                    / "native"
+                    / "Haven.Desktop"
+                    / "bin"
+                    / "x64"
+                    / "Release"
+                    / "net8.0-windows10.0.19041.0"
+                    / "Haven.Desktop.exe",
+                    root
+                    / "native"
+                    / "Haven.Desktop"
+                    / "bin"
+                    / "x64"
+                    / "Release"
+                    / "net8.0-windows10.0.19041.0"
+                    / "win-x64"
+                    / "Haven.Desktop.exe",
+                    root
                     / "native"
                     / "Haven.Desktop"
                     / "bin"
                     / "x64"
                     / "Debug"
                     / "net8.0-windows10.0.19041.0"
-                    / "Haven.Desktop.exe"
+                    / "Haven.Desktop.exe",
+                    root
+                    / "native"
+                    / "Haven.Desktop"
+                    / "bin"
+                    / "x64"
+                    / "Debug"
+                    / "net8.0-windows10.0.19041.0"
+                    / "win-x64"
+                    / "Haven.Desktop.exe",
                 )
+                native = next((candidate for candidate in candidates if candidate.is_file()), candidates[0])
         if not native.is_file():
             raise DesktopShellError(
                 "HAVEN Native Desktop is not built; build native/Haven.Desktop, "

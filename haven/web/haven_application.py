@@ -35,7 +35,9 @@ from haven.core.domain import (
     ActionKind,
     ConfirmationToken,
     DecisionStatus,
+    DomainEvent,
     EvidenceStatus,
+    EventType,
     Principal,
     Rule,
     RuleDraft,
@@ -44,6 +46,7 @@ from haven.core.domain import (
     ScheduleTrigger,
 )
 from haven.core.store import HavenStore
+from haven.core.time import require_aware_utc
 from haven.core.world import WorldProvider
 from haven.devices import DeviceRegistry
 from haven.errors import ScopeViolation
@@ -64,6 +67,11 @@ from haven.scheduler import SchedulerEngine
 from . import serialize
 from .history_persist import HistoryStore
 from .rules_persist import RulesPersistence
+
+_SYSTEM_AUDIT_OPERATIONS = frozenset(
+    {"backup.create", "backup.restore", "backup.delete"}
+)
+_SYSTEM_AUDIT_PHASES = frozenset({"started", "completed", "failed"})
 
 GLOW_IDLE = "idle"
 GLOW_ACTING = "acting"
@@ -839,6 +847,56 @@ class HavenApplication:
         if self._history is not None:
             self._persist_history()
             self._history.close()
+
+    def record_system_audit(
+        self,
+        *,
+        operation: str,
+        backup_id: str,
+        phase: str,
+        correlation_id: str | None = None,
+    ) -> None:
+        """Record an infrastructure operation without granting authority.
+
+        Backup mutations are outside the rule/action reducer, but they still
+        need an append-only audit trail.  The actor is deliberately the
+        local-system marker rather than a claimed human principal; the local
+        session gate remains the boundary for invoking the operation.
+        """
+
+        for value, name in ((operation, "operation"), (backup_id, "backup_id"), (phase, "phase")):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"system audit {name} must be non-empty text")
+        operation = operation.strip()
+        backup_id = backup_id.strip()
+        phase = phase.strip()
+        if operation not in _SYSTEM_AUDIT_OPERATIONS:
+            raise ValueError("system audit operation is not allowlisted")
+        if phase not in _SYSTEM_AUDIT_PHASES:
+            raise ValueError("system audit phase is not allowlisted")
+        if (
+            backup_id in {".", ".."}
+            or len(backup_id) > 128
+            or any(char in backup_id for char in ("/", "\\", "\x00", "\r", "\n"))
+        ):
+            raise ValueError("system audit backup_id is not a safe path component")
+        now = require_aware_utc(self._clock(), name="system audit time")
+        event = DomainEvent(
+            event_id=_new_id("event"),
+            household_id=self.household_id,
+            event_type=EventType.SYSTEM_OPERATION,
+            actor_id="local-system",
+            occurred_at=now,
+            payload=(
+                ("backup_id", backup_id),
+                ("operation", operation),
+                ("phase", phase),
+            ),
+            correlation_id=correlation_id or current_correlation() or _new_id("system"),
+            source="haven.web.diagnostics",
+        )
+        self.store.append_domain_event(event)
+        self._publish_state()
 
     def _scheduler_loop(self, stop: threading.Event) -> None:
         # Dumb and lock-free on purpose: the engine's last_fired check is

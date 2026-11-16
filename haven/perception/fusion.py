@@ -16,6 +16,7 @@ Assistant's state format.
 
 from __future__ import annotations
 
+import math
 from typing import Iterable
 
 from haven.core.domain import ContextState, EvidenceStatus, PresenceState
@@ -33,6 +34,29 @@ class SensorDisagreement(ValueError):
     with a majority vote or highest-confidence-wins rule this module would
     otherwise have to invent.
     """
+
+
+def _require_sensor_confidence(value: object, *, source: str) -> float:
+    """Accept only finite probabilities from an observation source.
+
+    `PresenceState` and `ContextState` validate their own construction, but
+    this is still an input boundary: providers, adapters, and tests can hand
+    a fusion function an object whose fields were deserialized, mutated, or
+    otherwise bypassed the dataclass constructor. Never clamp malformed
+    evidence into a value that could satisfy an authority threshold.
+    """
+
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"sensor confidence from {source!r} must be a finite number between 0.0 and 1.0")
+    try:
+        confidence = float(value)
+    except (OverflowError, TypeError, ValueError) as exc:
+        raise ValueError(
+            f"sensor confidence from {source!r} must be a finite number between 0.0 and 1.0"
+        ) from exc
+    if not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0:
+        raise ValueError(f"sensor confidence from {source!r} must be a finite number between 0.0 and 1.0")
+    return confidence
 
 
 def _noisy_or(confidences: Iterable[float]) -> float:
@@ -64,6 +88,7 @@ def fuse_presence(states: Iterable[PresenceState], *, source: str) -> PresenceSt
     if not states:
         raise ValueError("fuse_presence requires at least one PresenceState")
     first = states[0]
+    confidences = [_require_sensor_confidence(state.confidence, source=state.source) for state in states]
     for state in states[1:]:
         if state.person_id != first.person_id or state.room_id != first.room_id:
             raise ValueError("fuse_presence requires every state to describe the same person_id and room_id")
@@ -80,7 +105,7 @@ def fuse_presence(states: Iterable[PresenceState], *, source: str) -> PresenceSt
         observed_at=latest.observed_at,
         source=source,
         status=EvidenceStatus.OBSERVED,
-        confidence=_noisy_or(s.confidence for s in states),
+        confidence=_noisy_or(confidences),
     )
 
 
@@ -91,6 +116,7 @@ def fuse_context(states: Iterable[ContextState], *, source: str) -> ContextState
     if not states:
         raise ValueError("fuse_context requires at least one ContextState")
     first = states[0]
+    confidences = [_require_sensor_confidence(state.confidence, source=state.source) for state in states]
     for state in states[1:]:
         if state.context_id != first.context_id:
             raise ValueError("fuse_context requires every state to describe the same context_id")
@@ -106,7 +132,7 @@ def fuse_context(states: Iterable[ContextState], *, source: str) -> ContextState
         observed_at=latest.observed_at,
         source=source,
         status=EvidenceStatus.OBSERVED,
-        confidence=_noisy_or(s.confidence for s in states),
+        confidence=_noisy_or(confidences),
     )
 
 

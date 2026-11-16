@@ -17,16 +17,16 @@ def _registry(tmp_path, **kwargs):
 
 def test_new_plugin_is_disabled_by_default(tmp_path):
     registry = _registry(tmp_path)
-    assert registry.is_enabled("traceglass") is False
+    assert registry.is_enabled("diagnostic-adapter") is False
 
 
 def test_enable_then_disable_round_trips(tmp_path):
     registry = _registry(tmp_path)
-    registry.set_enabled("traceglass", True)
-    assert registry.is_enabled("traceglass") is True
-    assert registry.enabled_ids() == ("traceglass",)
-    registry.set_enabled("traceglass", False)
-    assert registry.is_enabled("traceglass") is False
+    registry.set_enabled("diagnostic-adapter", True)
+    assert registry.is_enabled("diagnostic-adapter") is True
+    assert registry.enabled_ids() == ("diagnostic-adapter",)
+    registry.set_enabled("diagnostic-adapter", False)
+    assert registry.is_enabled("diagnostic-adapter") is False
     assert registry.enabled_ids() == ()
 
 
@@ -59,7 +59,7 @@ def test_registry_file_that_is_not_the_expected_shape_raises(tmp_path):
 
 def test_list_reflects_every_recorded_choice(tmp_path):
     registry = _registry(tmp_path)
-    registry.set_enabled("traceglass", True)
+    registry.set_enabled("diagnostic-adapter", True)
     registry.set_enabled("ghost-teacher", False)
     ids = sorted(record.plugin_id for record in registry.list())
-    assert ids == ["ghost-teacher", "traceglass"]
+    assert ids == ["diagnostic-adapter", "ghost-teacher"]

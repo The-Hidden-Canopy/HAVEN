@@ -301,6 +301,7 @@ def test_backup_lifecycle_create_list_restore_delete() -> None:
                 "tasks.db",
                 "decisions.db",
                 "features.json",
+                "goals.db",
             }
 
             # Era two: voice off.

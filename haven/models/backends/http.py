@@ -1,4 +1,4 @@
-"""Reference HTTP backend: a stdlib-only remote model endpoint client.
+"""Reference HTTP backend: a stdlib-only loopback model endpoint client.
 
 Backends are plugins; this is a reference implementation, not a special
 case -- a community backend (mlx, rocm, coreml) registers the same way.
@@ -9,8 +9,9 @@ It loads ENDPOINT descriptors (or any descriptor carrying an http(s)
     POST {endpoint}/complete  {"model_id", "prompt", **params}
     POST {endpoint}/{method}  {"model_id", **payload}   (capability-gated)
 
-Responses are normalized to the canonical result contract before HAVEN
-sees them: `chat`/`complete` accept a plain {"text": ...} mapping, an
+Non-loopback inference is refused by the model privacy boundary. Responses
+from an admitted loopback adapter are normalized to the canonical result
+contract before HAVEN sees them: `chat`/`complete` accept a plain {"text": ...} mapping, an
 OpenAI-chat-ish {"choices": [{"message": {"content": ...}}]}, a
 completion-ish {"choices": [{"text": ...}]}, or a bare JSON string, and
 return a `ChatResult`; `transcribe`/`embed` return an `InferenceResult`
@@ -29,6 +30,11 @@ from pathlib import Path
 from typing import Any
 
 from ..contracts import ModelDescriptor
+from ..privacy import (
+    assert_safe_model_payload,
+    require_local_endpoint,
+    require_local_model_boundary,
+)
 from ..results import ChatResult, InferenceResult
 from .reference import BackendConnectionError
 
@@ -62,6 +68,8 @@ class HttpLoadedModel:
     """A stateless handle; every call is a fresh POST, nothing persists."""
 
     def __init__(self, descriptor: ModelDescriptor, endpoint: str, timeout: float) -> None:
+        require_local_model_boundary(descriptor)
+        require_local_endpoint(endpoint, model_id=descriptor.id)
         self._descriptor = descriptor
         self._endpoint = endpoint
         self._timeout = timeout
@@ -74,6 +82,7 @@ class HttpLoadedModel:
     def _post(self, route: str, payload: dict[str, Any]) -> Any:
         if not self._active:
             raise RuntimeError(f"model {self._descriptor.id!r} is unloaded")
+        assert_safe_model_payload(payload)
         url = f"{self._endpoint}/{route}"
         data = json.dumps(payload).encode("utf-8")
         request = urllib.request.Request(

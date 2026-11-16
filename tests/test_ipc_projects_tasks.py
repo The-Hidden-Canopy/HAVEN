@@ -170,3 +170,114 @@ def test_search_finds_projects_and_tasks_by_title(server) -> None:
     hits = _dispatch(instance, "search.query", {"text": "vanta"})["result"]["hits"]
     kinds = sorted(hit["resource"]["resource_type"] for hit in hits if hit["resource"] is not None)
     assert kinds == ["project", "task"]
+
+
+def test_context_preview_returns_bounded_evidence_across_local_domains(server) -> None:
+    instance = server
+    created = _dispatch(instance, "projects.create", {"title": "VANTA proposal"})
+    _dispatch(
+        instance,
+        "tasks.create",
+        {"title": "Review VANTA attachments", "project_id": created["result"]["project"]["project_id"]},
+    )
+
+    result = _dispatch(instance, "context.preview", {"query": "vanta", "max_items": 10})
+
+    assert result["result"]["bundle"]["truncated"] is False
+    assert {item["domain"] for item in result["result"]["bundle"]["slices"]} >= {"projects", "tasks"}
+    assert all(item["scope_id"] in instance.identity.visible_scope_ids() for item in result["result"]["bundle"]["slices"])
+    assert all(item["freshness"] in {"fresh", "stale", "unavailable", "unknown"} for item in result["result"]["bundle"]["slices"])
+
+
+def test_context_preview_rejects_caller_scope_and_principal_widening(server) -> None:
+    instance = server
+    widened = _dispatch(
+        instance,
+        "context.preview",
+        {"query": "anything", "scope_ids": ["scope:someone-else"]},
+    )
+    assert widened["ok"] is False
+    assert widened["error"] == "operation_failed"
+    assert "scope:someone-else" not in str(widened)
+
+    wrong_principal = _dispatch(
+        instance,
+        "context.preview",
+        {"query": "anything", "principal_id": "principal:someone-else"},
+    )
+    assert wrong_principal["ok"] is False
+    assert wrong_principal["error"] == "operation_failed"
+    assert "principal:someone-else" not in str(wrong_principal)
+
+
+def test_goal_ipc_lifecycle_records_review_and_unknown_outcome(server) -> None:
+    instance = server
+    created = _dispatch(
+        instance,
+        "goals.create",
+        {
+            "goal_id": "goal:proposal",
+            "objective": "Finish the proposal",
+            "steps": [
+                {
+                    "step_id": "step:task",
+                    "kind": "propose_task",
+                    "operation_ref": "task.create",
+                    "source_refs": ["project:proposal"],
+                    "consequence_class": "reversible_local",
+                    "required_human_approval": True,
+                }
+            ],
+        },
+    )
+    assert created["result"]["goal"]["status"] == "draft"
+    goal = created["result"]["goal"]
+    active = _dispatch(
+        instance,
+        "goals.transition",
+        {
+            "goal_id": "goal:proposal",
+            "expected_revision": goal["revision"],
+            "next_state": "active",
+            "justification": "begin the reviewed goal",
+        },
+    )
+    active_goal = active["result"]["goal"]
+    denied = _dispatch(
+        instance,
+        "goals.run.begin",
+        {
+            "goal_id": "goal:proposal",
+            "step_id": "step:task",
+            "expected_revision": active_goal["revision"],
+            "idempotency_key": "goal:proposal/step:task/v1",
+        },
+    )
+    assert denied["ok"] is False
+    assert denied["error"] == "operation_failed"
+    unchanged = _dispatch(instance, "goals.list", {})
+    assert unchanged["result"]["goals"][0]["runs"] == []
+    begun = _dispatch(
+        instance,
+        "goals.run.begin",
+        {
+            "goal_id": "goal:proposal",
+            "step_id": "step:task",
+            "expected_revision": active_goal["revision"],
+            "idempotency_key": "goal:proposal/step:task/v1",
+            "human_confirmed": True,
+        },
+    )
+    assert begun["result"]["run"]["state"] == "dispatch_intended"
+    finished = _dispatch(
+        instance,
+        "goals.run.finish",
+        {
+            "run_id": begun["result"]["run"]["run_id"],
+            "outcome": "unknown_outcome",
+            "safe_reason": "provider may have accepted the request",
+        },
+    )
+    assert finished["result"]["goal"]["status"] == "reconcile"
+    listed = _dispatch(instance, "goals.list", {})
+    assert listed["result"]["goals"][0]["runs"][0]["reconciliation_required"] is True

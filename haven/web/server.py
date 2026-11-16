@@ -84,6 +84,7 @@ from ..ontology import OntologyStore
 from ..resources import ResourceStore
 from ..resources.store import resource_record_to_dict
 from ..search import HavenSearchService, SearchQuery
+from ..context import ContextAssembler, ContextRequest
 from ..identity import LocalIdentityProvider, provision_identity
 from ..scopes.migration import migrate_household_first_installation
 from ..scopes.store import ScopeStore
@@ -110,6 +111,16 @@ from ..extensions import (
     IntelligenceBoundary,
 )
 from ..graph import Correlator, RelationshipAdmissionPolicy, RelationshipProjector, RelationshipService
+from ..goals import (
+    GoalService,
+    GoalServiceError,
+    GoalState,
+    GoalStepRecord,
+    GoalStore,
+    RunOutcome,
+    StepState,
+)
+from ..goals.store import goal_to_dict, run_to_dict
 from ..sync import EncryptedFolderSyncTransport, FolderSyncTransport, LocalSyncEngine
 from ..integrations.browser import BrowserHub, BrowserObservationProvider, domain_of
 from ..today import TodayService
@@ -263,6 +274,10 @@ _IPC_METHOD_EVENTS = {
     "email.message.deny": "email.changed",
     "relationships.admit": "relationships.changed",
     "relationships.reject": "relationships.changed",
+    "goals.create": "goals.changed",
+    "goals.transition": "goals.changed",
+    "goals.run.begin": "goals.changed",
+    "goals.run.finish": "goals.changed",
 }
 
 # Pinned static content types (mimetypes is platform-dependent).
@@ -474,6 +489,25 @@ class HavenWebServer(ThreadingHTTPServer):
         self._sync_listener = _sync_listener
         self.projects_store = ProjectStore(Path(resolved_data_dir) / "projects.db")
         self.tasks_store = TaskStore(Path(resolved_data_dir) / "tasks.db")
+        self.goal_store = GoalStore(Path(resolved_data_dir) / "goals.db")
+        self.goals = GoalService(
+            store=self.goal_store,
+            visible_scope_ids=lambda principal: (
+                self.identity.visible_scope_ids()
+                if principal.actor_id == self.identity.principal_id
+                else ()
+            ),
+            clock=scope_clock,
+        )
+        self.context = ContextAssembler(
+            identity=self.identity,
+            resources=self.resources,
+            projects=self.projects_store,
+            tasks=self.tasks_store,
+            claims=self.claims,
+            search=self.search,
+            clock=scope_clock,
+        )
         self.projects_service = ProjectService(
             store=self.projects_store,
             tasks=self.tasks_store,
@@ -722,7 +756,7 @@ class HavenWebServer(ThreadingHTTPServer):
             },
             clock=scope_clock,
         )
-        # Needs You (spec: HAVEN_Needs_You_Temporal_Home_Spec_REFRESHED.docx
+        # Needs You (owner-provided temporal-home specification
         # sections 3-10): a cross-domain projection of conditions that
         # require a human decision. It never mutates a domain itself --
         # every source adapter below only reads a store/service this class
@@ -747,7 +781,10 @@ class HavenWebServer(ThreadingHTTPServer):
         self.diagnostics = SystemDiagnostics(
             server=self, provider_health_listener=self._on_provider_health_change
         )
-        self.backups = BackupManager(data_dir=Path(resolved_data_dir))
+        self.backups = BackupManager(
+            data_dir=Path(resolved_data_dir),
+            audit_sink=self._record_backup_audit,
+        )
         # Logon-startup management: the launch command is built lazily per
         # call, so the port getter reads the bound port (ephemeral in tests,
         # fixed in production) at call time, never at construction.
@@ -1178,6 +1215,234 @@ class HavenWebServer(ThreadingHTTPServer):
                     for hit in hits
                 ]
             }
+
+        def _context_preview(params: dict) -> dict:
+            if "scope_ids" in params:
+                raise ValueError("context scopes are derived from the authenticated principal")
+            text = params.get("query", params.get("text"))
+            if not isinstance(text, str) or not text.strip():
+                raise ValueError("a non-empty 'query' is required")
+            domains = params.get("domain_hints", ())
+            if domains is None:
+                domains = ()
+            if not isinstance(domains, (list, tuple)) or any(
+                not isinstance(domain, str) or not domain.strip() for domain in domains
+            ):
+                raise ValueError("domain_hints must be a list of non-empty strings")
+            max_items = params.get("max_items", 25)
+            if isinstance(max_items, bool) or not isinstance(max_items, int) or not 1 <= max_items <= 200:
+                raise ValueError("max_items must be an integer between 1 and 200")
+            max_excerpt_chars = params.get("max_excerpt_chars", 480)
+            if (
+                isinstance(max_excerpt_chars, bool)
+                or not isinstance(max_excerpt_chars, int)
+                or not 1 <= max_excerpt_chars <= 2_000
+            ):
+                raise ValueError("max_excerpt_chars must be an integer between 1 and 2000")
+            max_context_chars = params.get("max_context_chars", 12_000)
+            if (
+                isinstance(max_context_chars, bool)
+                or not isinstance(max_context_chars, int)
+                or not 1 <= max_context_chars <= 100_000
+            ):
+                raise ValueError("max_context_chars must be an integer between 1 and 100000")
+            include_stale = params.get("include_stale", False)
+            if not isinstance(include_stale, bool):
+                raise ValueError("include_stale must be a boolean")
+            as_of = params.get("as_of")
+            if as_of is not None:
+                if not isinstance(as_of, str) or not as_of.strip():
+                    raise ValueError("as_of must be an ISO datetime string")
+                try:
+                    as_of = datetime.fromisoformat(as_of)
+                except ValueError as exc:
+                    raise ValueError("as_of must be an ISO datetime string") from exc
+            bundle = self.context.assemble(
+                ContextRequest(
+                    query=text,
+                    principal_id=params.get("principal_id"),
+                    domain_hints=tuple(domains),
+                    max_items=max_items,
+                    max_excerpt_chars=max_excerpt_chars,
+                    max_context_chars=max_context_chars,
+                    include_stale=include_stale,
+                    as_of=as_of,
+                )
+            )
+            return {
+                "bundle": {
+                    "query_id": bundle.query_id,
+                    "principal_id": bundle.principal_id,
+                    "created_at": bundle.created_at.isoformat(),
+                    "filter_policy_version": bundle.filter_policy_version,
+                    "unavailable_domains": list(bundle.unavailable_domains),
+                    "truncated": bundle.truncated,
+                    "slices": [
+                        {
+                            "ref": item.ref,
+                            "scope_id": item.scope_id,
+                            "domain": item.domain,
+                            "title": item.title,
+                            "excerpt": item.excerpt,
+                            "evidence_kind": item.evidence_kind.value,
+                            "freshness": item.freshness.value,
+                            "source_refs": list(item.source_refs),
+                            "source_revision": item.source_revision,
+                            "observed_at": item.observed_at.isoformat() if item.observed_at else None,
+                            "confidence": item.confidence,
+                            "ranking_reason": item.ranking_reason,
+                        }
+                        for item in bundle.slices
+                    ],
+                }
+            }
+
+        def _goals_principal() -> Principal:
+            # Goal drafting is a local, reviewable coordination record. It
+            # does not grant device/provider authority, so it remains usable
+            # alongside the existing local task/project surfaces before a
+            # household finishes optional provider onboarding.
+            return self.identity.current_principal()
+
+        def _goal_payload(goal) -> dict:
+            payload = goal_to_dict(goal)
+            payload["runs"] = [
+                {
+                    "run_id": run.run_id,
+                    "step_id": run.step_id,
+                    "attempt": run.attempt,
+                    "idempotency_key": run.idempotency_key,
+                    "state": run.state.value,
+                    "started_at": run.started_at.isoformat(),
+                    "completed_at": run.completed_at.isoformat() if run.completed_at else None,
+                    "receipt_id": run.receipt_id,
+                    "safe_reason": run.safe_reason,
+                    "reconciliation_required": run.reconciliation_required,
+                }
+                for run in self.goal_store.runs(goal.goal_id)
+            ]
+            checkpoint = self.goal_store.checkpoint(goal.goal_id)
+            payload["checkpoint"] = (
+                {
+                    "source_revisions": [[ref, revision] for ref, revision in checkpoint.source_revisions],
+                    "unresolved": list(checkpoint.unresolved),
+                    "runnable_frontier": list(checkpoint.runnable_frontier),
+                    "reconciliation_watermark": checkpoint.reconciliation_watermark,
+                    "updated_at": checkpoint.updated_at.isoformat(),
+                }
+                if checkpoint
+                else None
+            )
+            return payload
+
+        def _goals_list(_params: dict) -> dict:
+            principal = _goals_principal()
+            return {"goals": [_goal_payload(goal) for goal in self.goals.list(principal)]}
+
+        def _goals_get(params: dict) -> dict:
+            goal_id = params.get("goal_id")
+            if not isinstance(goal_id, str) or not goal_id.strip():
+                raise ValueError("a non-empty 'goal_id' is required")
+            goal = self.goals.get(goal_id.strip(), _goals_principal())
+            return {"goal": _goal_payload(goal)}
+
+        def _goals_create(params: dict) -> dict:
+            principal = _goals_principal()
+            scope_id = params.get("scope_id", self.identity.personal_scope_id)
+            if not isinstance(scope_id, str) or not scope_id.strip():
+                raise ValueError("scope_id must be a non-empty string")
+            raw_steps = params.get("steps")
+            if not isinstance(raw_steps, (list, tuple)):
+                raise ValueError("steps must be a list")
+            steps = []
+            for raw in raw_steps:
+                if not isinstance(raw, dict):
+                    raise ValueError("each goal step must be an object")
+                consequence = raw.get("consequence_class", ConsequenceClass.READ_ONLY.value)
+                try:
+                    consequence = ConsequenceClass(consequence)
+                except ValueError as exc:
+                    raise ValueError("unknown consequence_class") from exc
+                approval = raw.get("required_human_approval", True)
+                if not isinstance(approval, bool):
+                    raise ValueError("required_human_approval must be a boolean")
+                steps.append(
+                    GoalStepRecord(
+                        step_id=raw.get("step_id"),
+                        scope_id=scope_id.strip(),
+                        kind=raw.get("kind", "review"),
+                        operation_ref=raw.get("operation_ref"),
+                        source_refs=tuple(raw.get("source_refs", ())),
+                        depends_on=tuple(raw.get("depends_on", ())),
+                        consequence_class=consequence,
+                        state=StepState(raw.get("state", StepState.PLANNED.value)),
+                        required_human_approval=approval,
+                        target_ref=raw.get("target_ref"),
+                    )
+                )
+            created = self.goals.create(
+                principal=principal,
+                goal_id=params.get("goal_id"),
+                scope_id=scope_id.strip(),
+                objective=params.get("objective"),
+                steps=tuple(steps),
+                plan_id=params.get("plan_id"),
+                origin=params.get("origin", "user"),
+                correlation_id=current_correlation() or new_correlation_id(),
+            )
+            return {"goal": _goal_payload(created)}
+
+        def _goals_transition(params: dict) -> dict:
+            principal = _goals_principal()
+            goal_id = params.get("goal_id")
+            expected_revision = params.get("expected_revision")
+            if not isinstance(expected_revision, int) or isinstance(expected_revision, bool):
+                raise ValueError("expected_revision must be an integer")
+            try:
+                next_state = GoalState(params.get("next_state"))
+            except ValueError as exc:
+                raise ValueError("unknown goal state") from exc
+            updated = self.goals.transition(
+                goal_id,
+                principal=principal,
+                expected_revision=expected_revision,
+                next_state=next_state,
+                justification=params.get("justification", ""),
+                correlation_id=current_correlation() or new_correlation_id(),
+            )
+            return {"goal": _goal_payload(updated)}
+
+        def _goals_run_begin(params: dict) -> dict:
+            principal = _goals_principal()
+            expected_revision = params.get("expected_revision")
+            if not isinstance(expected_revision, int) or isinstance(expected_revision, bool):
+                raise ValueError("expected_revision must be an integer")
+            run, goal, idempotent = self.goals.begin_step(
+                params.get("goal_id"),
+                step_id=params.get("step_id"),
+                principal=principal,
+                expected_revision=expected_revision,
+                idempotency_key=params.get("idempotency_key"),
+                human_confirmed=params.get("human_confirmed", False),
+                correlation_id=current_correlation() or new_correlation_id(),
+            )
+            return {"idempotent": idempotent, "run": run_to_dict(run), "goal": _goal_payload(goal)}
+
+        def _goals_run_finish(params: dict) -> dict:
+            principal = _goals_principal()
+            try:
+                outcome = RunOutcome(params.get("outcome"))
+            except ValueError as exc:
+                raise ValueError("unknown run outcome") from exc
+            run, goal = self.goals.finish_step(
+                params.get("run_id"),
+                principal=principal,
+                outcome=outcome,
+                receipt_id=params.get("receipt_id"),
+                safe_reason=params.get("safe_reason", ""),
+                correlation_id=current_correlation() or new_correlation_id(),
+            )
+            return {"run": run_to_dict(run), "goal": _goal_payload(goal)}
 
         def _knowledge_claims(params: dict) -> dict:
             include_stale = params.get("include_stale", False)
@@ -2756,6 +3021,13 @@ class HavenWebServer(ThreadingHTTPServer):
                 ),
                 "marketplace.refresh": lambda _params: marketplace_refresh_payload(self.marketplace),
                 "search.query": _search,
+                "context.preview": _context_preview,
+                "goals.list": _goals_list,
+                "goals.get": _goals_get,
+                "goals.create": _goals_create,
+                "goals.transition": _goals_transition,
+                "goals.run.begin": _goals_run_begin,
+                "goals.run.finish": _goals_run_finish,
                 "knowledge.claims": _knowledge_claims,
                 "knowledge.claim": _knowledge_claim,
                 "knowledge.claim.correct": _knowledge_correct,
@@ -3048,6 +3320,25 @@ class HavenWebServer(ThreadingHTTPServer):
         self._bind_local_workflows(data_dir)
         self.projects_store = ProjectStore(data_dir / "projects.db")
         self.tasks_store = TaskStore(data_dir / "tasks.db")
+        self.goal_store = GoalStore(data_dir / "goals.db")
+        self.goals = GoalService(
+            store=self.goal_store,
+            visible_scope_ids=lambda principal: (
+                self.identity.visible_scope_ids()
+                if principal.actor_id == self.identity.principal_id
+                else ()
+            ),
+            clock=rebuild_clock,
+        )
+        self.context = ContextAssembler(
+            identity=self.identity,
+            resources=self.resources,
+            projects=self.projects_store,
+            tasks=self.tasks_store,
+            claims=self.claims,
+            search=self.search,
+            clock=rebuild_clock,
+        )
         self.projects_service = ProjectService(
             store=self.projects_store,
             tasks=self.tasks_store,
@@ -3081,7 +3372,7 @@ class HavenWebServer(ThreadingHTTPServer):
         # These objects hold the installation root themselves; reconstruct
         # them too, otherwise a data-dir move would rebind the stores while
         # backup/service actions continued operating on the old directory.
-        self.backups = BackupManager(data_dir=data_dir)
+        self.backups = BackupManager(data_dir=data_dir, audit_sink=self._record_backup_audit)
         self.service = StartupManager(
             data_dir=data_dir,
             port_getter=lambda: self.server_address[1],
@@ -3121,6 +3412,15 @@ class HavenWebServer(ThreadingHTTPServer):
     def close_http_listener(self) -> None:
         """Detach the compatibility socket while native services stay alive."""
         ThreadingHTTPServer.server_close(self)
+    def _record_backup_audit(self, operation: str, backup_id: str, phase: str) -> None:
+        """Route file-recovery operations through the core audit boundary."""
+
+        self.director.record_system_audit(
+            operation=operation,
+            backup_id=backup_id,
+            phase=phase,
+            correlation_id=current_correlation(),
+        )
 
     def server_close(self) -> None:
         self.local_workflows.close()

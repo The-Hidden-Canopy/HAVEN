@@ -41,6 +41,12 @@ a terminal open. If the launcher reports that `pyw`/`pythonw` is missing,
 install the full Python 3 distribution so the windowless launcher is available;
 the script will otherwise warn that it must remain attached.
 
+If you are using the private Windows bundle built from
+[`docs/private-windows-build.md`](private-windows-build.md), open `Haven.exe`
+or `Haven.vbs` instead. That bundle carries its own windowless standard-library
+Python runtime, so the normal user path does not rebuild the native client or
+require a developer SDK at launch.
+
 `python -m haven.desktop` is still useful for development. `--web` and
 `--debug-web` intentionally keep a development surface attached to the
 terminal; they are not the normal user path.

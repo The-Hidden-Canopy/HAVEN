@@ -22,7 +22,15 @@ if %errorlevel%==0 (
     )
 )
 
-set "NATIVE_EXE=%~dp0native\Haven.Desktop\bin\x64\Debug\net8.0-windows10.0.19041.0\Haven.Desktop.exe"
+set "NATIVE_EXE=%~dp0native\Haven.Desktop.exe"
+if not exist "%NATIVE_EXE%" set "NATIVE_EXE=%~dp0native\Haven.Desktop\bin\x64\Release\net8.0-windows10.0.19041.0\Haven.Desktop.exe"
+if not exist "%NATIVE_EXE%" set "NATIVE_EXE=%~dp0native\Haven.Desktop\bin\x64\Debug\net8.0-windows10.0.19041.0\Haven.Desktop.exe"
+
+if exist "%NATIVE_EXE%" set "HAVEN_NATIVE_CLIENT=%NATIVE_EXE%"
+
+REM A private portable bundle already contains a built native client. Its
+REM launcher sets this flag so starting HAVEN never invokes a developer SDK.
+if defined HAVEN_SKIP_NATIVE_BUILD goto LAUNCH
 
 where dotnet >nul 2>nul
 if errorlevel 1 (

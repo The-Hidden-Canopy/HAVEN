@@ -18,6 +18,7 @@ does not back up its own backup directory.
 
 from __future__ import annotations
 
+from fnmatch import fnmatchcase
 from pathlib import Path
 import stat
 import os
@@ -41,6 +42,7 @@ _FIXED_NAMES = (
     "tasks.db",
     "decisions.db",
     "features.json",
+    "goals.db",
     "computer_provider.json",
     "installed_providers.json",
 )
@@ -91,4 +93,24 @@ def installation_file_names(data_dir: str | Path) -> tuple[str, ...]:
     return tuple(names)
 
 
-__all__ = ["installation_file_names", "installation_directory_names"]
+def is_installation_file_name(name: str) -> bool:
+    """Whether ``name`` is an allowed sidecar or bounded state member.
+
+    Restore validation cannot rely on the current data directory for dynamic
+    provider sidecars: a provider may have been disconnected after a backup
+    was taken.  Keep the same fixed names/patterns as
+    :func:`installation_file_names`, but validate every path component and bound nested state to known
+    installation directories before matching it.
+    """
+
+    if not isinstance(name, str) or not name or any(ch in name for ch in "\\:") or any(ord(ch) < 32 for ch in name):
+        return False
+    parts = name.split("/")
+    if any(part in {"", ".", ".."} or part.endswith((".", " ")) for part in parts):
+        return False
+    if len(parts) > 1:
+        return parts[0] in _DIRECTORY_NAMES and name != "marketplace-products/registry.lock"
+    return name in _FIXED_NAMES or any(fnmatchcase(name, pattern) for pattern in _DYNAMIC_PATTERNS)
+
+
+__all__ = ["installation_file_names", "installation_directory_names", "is_installation_file_name"]

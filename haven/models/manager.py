@@ -38,6 +38,11 @@ from .downloader import (
 )
 from .integrity import verify_files
 from .manifest import ModelManifest
+from .privacy import (
+    ModelBoundaryError,
+    require_local_endpoint,
+    require_local_model_boundary,
+)
 from .registry import ModelRecord, ModelRegistry
 from .states import ModelState
 from .storage import ModelStorage, default_models_root
@@ -302,17 +307,25 @@ class ModelManager:
     def register_endpoint(self, endpoint_url, *, manifest_url: str | None = None) -> ModelRecord:
         """Endpoint entry path: the ENDPOINT URL is the inference contract.
 
-        `endpoint_url` is probed and recorded as `endpoint_url` on the
-        descriptor; the optional `manifest_url` supplies metadata (kind,
+        A literal-loopback `endpoint_url` is probed and recorded as
+        `endpoint_url` on the descriptor; a non-loopback URL is recorded as
+        metadata only and immediately becomes `BOUNDARY_BLOCKED` without
+        contacting it. The optional `manifest_url` supplies metadata (kind,
         capabilities, architecture, backend). Without one, a minimal
         descriptor (specialized / {"inference"} / remote / http) is
-        synthesized. A connection failure at registration time is recorded
-        as UNREACHABLE but does not block registration; an HTTP error
-        response still counts as reachable (a 404 router is a live
-        endpoint). For backward compatibility a `ModelManifest` may be
+        synthesized. For a loopback endpoint, a connection failure at
+        registration time is recorded as UNREACHABLE but does not block
+        registration; an HTTP error response still counts as reachable (a
+        404 router is a live endpoint). For backward compatibility a
+        `ModelManifest` may be
         passed positionally, and a positional string that names a
         `haven-model.json` is fetched for metadata (the historical
         `add-endpoint` behavior).
+
+        Registration is metadata-only. Loading an endpoint for inference is a
+        separate boundary: the reference runtime admits literal loopback
+        adapters only, so a non-loopback endpoint is `BOUNDARY_BLOCKED` at
+        registration and is rechecked when loading persisted records.
         """
 
         if isinstance(endpoint_url, ModelManifest):
@@ -332,7 +345,14 @@ class ModelManager:
         if manifest_url is not None:
             manifest = self._fetch_endpoint_manifest(manifest_url)
         elif _looks_like_manifest_url(endpoint):
-            manifest = self._fetch_endpoint_manifest(endpoint)
+            # A non-loopback URL is metadata-only. Do not implicitly fetch a
+            # URL merely because its path resembles a manifest filename.
+            try:
+                require_local_endpoint(endpoint, model_id="endpoint metadata")
+            except ModelBoundaryError:
+                pass
+            else:
+                manifest = self._fetch_endpoint_manifest(endpoint)
         if manifest is None:
             manifest = _synthesize_endpoint_manifest(endpoint)
         return self._register_endpoint_manifest(manifest, endpoint)
@@ -360,6 +380,13 @@ class ModelManager:
         )
         record = self._register_descriptor(descriptor, ModelSource.ENDPOINT, endpoint)
         self._storage.install_endpoint(manifest, replace=True)
+        try:
+            require_local_model_boundary(descriptor)
+        except ModelBoundaryError:
+            # An external endpoint is metadata only. Do not even perform a
+            # reachability probe that would contact a non-loopback service;
+            # the same boundary is rechecked by load() for persisted records.
+            return self._registry.update_state(descriptor.id, ModelState.BOUNDARY_BLOCKED)
         if not self._probe(endpoint):
             return self._registry.update_state(descriptor.id, ModelState.UNREACHABLE)
         self._registry.update_state(descriptor.id, ModelState.VERIFIED)
@@ -451,6 +478,11 @@ class ModelManager:
     def load(self, model_id: str) -> ModelRecord:
         record = self._require(model_id)
         descriptor = record.descriptor
+        try:
+            require_local_model_boundary(descriptor)
+        except ModelBoundaryError as exc:
+            self._registry.update_state(model_id, ModelState.BOUNDARY_BLOCKED)
+            raise ModelLoadError(str(exc)) from exc
         loader = self._backends.resolve(descriptor.backend)
         if loader is None:
             self._registry.update_state(model_id, ModelState.BACKEND_MISSING)

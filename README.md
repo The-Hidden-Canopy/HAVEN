@@ -21,8 +21,20 @@ installation your own. Connections are optional and can be started from the
 place where you need them; Settings is a control center, not a prerequisite for
 using HAVEN.
 
+For a private Windows bundle with a clickable `Haven.exe`, use the [private
+Windows build guide](docs/private-windows-build.md). It packages the native
+client and a minimal windowless Python runtime while leaving household data,
+credentials, model weights, kernels, and private Hub runtime assets outside the
+bundle.
+
 The [Marketplace guide](docs/marketplace.md) explains the separate,
 discovery-first product catalog and why it does not install or grant authority.
+
+The [public/private boundary](docs/public-private-boundary.md) is a release
+gate: household data, credentials, raw receipts, paths, and machine identity
+remain local unless you explicitly approve a named, redacted export and its
+audience and destination. Owner-designated private strategy, attachments,
+transcripts, internal roadmaps, and uncommitted work stay private too.
 
 For deeper work, the repository also has an [authoring guide for providers](docs/authoring-providers.md),
 an [authoring guide for models](docs/authoring-models.md), the

@@ -6,6 +6,7 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:setup="using:Haven.Desktop.Setup"
+    xmlns:controls="using:Haven.Desktop.Controls"
     mc:Ignorable="d"
     Title="HAVEN">
     <Grid x:Name="Root" Background="{StaticResource HavenCanvasGradient}">

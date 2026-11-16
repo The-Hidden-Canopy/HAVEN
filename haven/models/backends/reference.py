@@ -5,8 +5,9 @@ exactly the way these reference implementations do -- a `ModelBackend`
 under a name in a `BackendRegistry`. What ships here is the set a stock
 install can genuinely load with:
 
-- "http"        stdlib `urllib`, fully real, always active; endpoint
-                descriptors talk to a remote model server.
+- "http"        stdlib `urllib`, fully real, always active for literal
+                loopback model adapters; non-loopback inference is blocked by
+                the proprietary-data boundary.
 - "transformers" lazy: activates only when `transformers` is importable.
 - "llama_cpp"    lazy: activates only when `llama_cpp` is importable.
 - "onnx"         lazy: activates only when `onnxruntime` is importable.

@@ -7,7 +7,7 @@ Register External), is described by one manifest schema, and is resolved by
 kind + capabilities + languages, never by name, architecture, or backend.
 Backends are plugins. HAVEN ships a reference set
 (`haven.models.backends.reference`): the "http" backend is fully real on the
-standard library, and the "transformers" / "llama_cpp" / "onnx" backends are
+standard library for literal loopback adapters, and the "transformers" / "llama_cpp" / "onnx" backends are
 lazy -- they activate only when their runtime is importable and surface as
 BACKEND_MISSING otherwise, never as LOAD_FAILED. Community backends
 (mlx, rocm, coreml, ...) register the same way. A load with no loader for a
@@ -63,6 +63,12 @@ from .manager import (
     ModelNotFoundError,
 )
 from .manifest import SCHEMA_VERSION, ManifestError, ModelManifest, manifest_filename
+from .privacy import (
+    ModelBoundaryError,
+    assert_safe_model_payload,
+    require_local_endpoint,
+    require_local_model_boundary,
+)
 from .registry import ModelRecord, ModelRegistry, RegistryError
 from .results import ChatResult, InferenceResult
 from .states import ModelState
@@ -87,6 +93,7 @@ __all__ = [
     "JobState",
     "LoadedModel",
     "ManifestError",
+    "ModelBoundaryError",
     "ModelBackend",
     "ModelDescriptor",
     "ModelKind",
@@ -118,6 +125,7 @@ __all__ = [
     "default_models_root",
     "descriptor_from_dict",
     "descriptor_to_dict",
+    "assert_safe_model_payload",
     "detect_folder",
     "download_files",
     "hash_file",
@@ -127,6 +135,8 @@ __all__ = [
     "load_catalog",
     "manifest_filename",
     "resolve_model_url",
+    "require_local_endpoint",
+    "require_local_model_boundary",
     "safe_model_id",
     "scan_roots",
     "slugify_model_id",

@@ -23,6 +23,10 @@
   --amber-dim:     rgba(240, 160, 90, 0.35);
   --red-dim:       rgba(239, 100, 97, 0.40);
   --cyan-dim:      rgba(103, 232, 249, 0.30);
+  --violet:        #a78bfa;
+  --violet-dim:    rgba(167, 139, 250, 0.22);
+  --green:         #3fb96d;
+  --green-dim:     rgba(63, 185, 109, 0.22);
   --radius:        12px;
   --radius-sm:     8px;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -132,10 +136,12 @@ a {
 
 .topbar-right { display: flex; align-items: center; }
 
-/* The page follows the operating system's light preference.  The supplied
-   dark wordmark is selected by the <picture> above in the same mode. */
+/* The page follows the operating system's light preference, unless the
+   appearance control pins a mode (data-appearance on <html>: "light" always
+   applies the light tokens, "dark" suppresses the media query). The same
+   tokens back both paths - one palette, three modes. */
 @media (prefers-color-scheme: light) {
-  :root {
+  :root:not([data-appearance="dark"]) {
     color-scheme: light;
     --bg:            #f4f7fb;
     --bg-raise:      #ffffff;
@@ -152,7 +158,34 @@ a {
     --amber-dim:     rgba(168, 91, 23, 0.28);
     --red-dim:       rgba(182, 61, 58, 0.30);
     --cyan-dim:      rgba(11, 113, 135, 0.24);
+    --violet:        #6d28d9;
+    --violet-dim:    rgba(109, 40, 217, 0.14);
+    --green:         #1d7a43;
+    --green-dim:     rgba(29, 122, 67, 0.15);
   }
+}
+
+:root[data-appearance="light"] {
+  color-scheme: light;
+  --bg:            #f4f7fb;
+  --bg-raise:      #ffffff;
+  --bg-raise-2:    #edf2f7;
+  --border:        #d8e0ea;
+  --border-strong: #b7c3d1;
+  --text:          #1b2735;
+  --muted:         #657487;
+  --teal:          #087f78;
+  --amber:         #a85b17;
+  --red:           #b63d3a;
+  --cyan:          #0b7187;
+  --teal-dim:      rgba(8, 127, 120, 0.24);
+  --amber-dim:     rgba(168, 91, 23, 0.28);
+  --red-dim:       rgba(182, 61, 58, 0.30);
+  --cyan-dim:      rgba(11, 113, 135, 0.24);
+  --violet:        #6d28d9;
+  --violet-dim:    rgba(109, 40, 217, 0.14);
+  --green:         #1d7a43;
+  --green-dim:     rgba(29, 122, 67, 0.15);
 }
 
 /* left nav rail */
@@ -1946,6 +1979,33 @@ body[data-glow="interpreting"] .haven-rail {
   }
 
   .dev-buttons { flex-wrap: wrap; }
+}
+
+/* ---------- latch view borrows the right rail's column ----------
+   At desktop widths the Latch ledger's six columns plus the inspector need
+   the room the conversation rail takes on other views. When (and only
+   when) the Latch view is active, the center spans the rail's column and
+   the rail hides for that view; every other view keeps the rail, and the
+   phone single-column layout above is untouched. */
+@media (min-width: 901px) {
+  .app:has(.center[data-view="latch"]) {
+    grid-template-columns: 200px minmax(0, 1fr);
+    grid-template-areas:
+      "top    top"
+      "nav    center"
+      "status status";
+  }
+
+  .app:has(.center[data-view="latch"]) .haven-rail {
+    display: none;
+  }
+}
+
+/* Narrower desktop keeps the icon-only nav when Latch uses the width. */
+@media (max-width: 1280px) and (min-width: 901px) {
+  .app:has(.center[data-view="latch"]) {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
 }
 
 /* ---------- latch view borrows the right rail's column ----------
