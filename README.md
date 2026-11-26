@@ -810,3 +810,7 @@ The license covers this repository only. Optional model and provider
 implementations may be separate products; the provider contracts in
 `haven/providers` exist so those can plug in without Haven depending on
 them, and so anyone else's providers can too.
+
+## Download availability
+
+Official Hidden Canopy catalog: [Current download availability](https://thehiddencanopy.com/downloads.html#haven). Source/build instructions above remain the reference for this repository.
