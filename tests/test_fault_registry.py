@@ -189,3 +189,11 @@ def test_unavailable_feature_service_is_not_misreported_as_an_authority_denial(t
         assert "PRIVATE-SYNTHETIC-INITIALIZATION-DETAIL" in (server.faults.root / "private-evidence.json").read_text()
     finally:
         server.server_close()
+
+
+@pytest.mark.parametrize("family", ["context", "goals", "plans"])
+def test_new_core_subsystems_keep_distinct_fault_families(family):
+    fault = describe("synthetic input is invalid", family + ".create", exception=ValueError())
+    assert fault["subsystem"] == family
+    assert fault["code"] == "HAVEN." + family.upper() + ".INVALID_INPUT"
+    assert fault["operation"] == family + ".create"

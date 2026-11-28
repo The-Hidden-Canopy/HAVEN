@@ -23,13 +23,20 @@ class TaskSource:
         for task in self._tasks.list_visible(visible_scope_ids):
             if task.state != BLOCKED:
                 continue
-            blockers = [
-                dependency
-                for dependency_id in task.dependency_ids
-                if (dependency := self._tasks.get(dependency_id)) is not None
-                and dependency.state not in TERMINAL_STATES
-            ]
-            if len(blockers) == 1:
+            blockers = []
+            unavailable_dependency = False
+            for dependency_id in task.dependency_ids:
+                dependency = self._tasks.get(dependency_id)
+                if dependency is None or dependency.scope_id not in visible_scope_ids:
+                    unavailable_dependency = True
+                elif dependency.state not in TERMINAL_STATES:
+                    blockers.append(dependency)
+            if unavailable_dependency:
+                why_now = (
+                    f"Blocked with {len(blockers)} visible unfinished dependency(ies); "
+                    "additional dependency details are unavailable."
+                )
+            elif len(blockers) == 1:
                 why_now = f'Blocked on "{blockers[0].title}", which is not yet done.'
             elif blockers:
                 why_now = f"Blocked on {len(blockers)} unfinished dependencies."

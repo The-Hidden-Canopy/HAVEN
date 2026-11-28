@@ -70,8 +70,9 @@ class TodayService:
         visible = self._identity.visible_scope_ids()
         now = self._clock()
         cards: list[dict] = []
-        cards.extend(self._authority_cards(now))
-        cards.extend(self._deadline_cards(visible, now))
+        unavailable: set[str] = set()
+        cards.extend(self._authority_cards(now, unavailable))
+        cards.extend(self._deadline_cards(visible, now, unavailable))
         cards.extend(self._commitment_cards(visible, now))
         cards.extend(self._suggestion_cards(visible, now))
         live = [card for card in cards if card["card_id"] not in self._dismissed]
@@ -82,6 +83,8 @@ class TodayService:
             "cards": canonical,
             "attention_cards": [card["attention"] for card in canonical],
             "dismissed_count": len(self._dismissed),
+            "complete": not unavailable,
+            "unavailable_sources": sorted(unavailable),
         }
 
     def focus(self) -> dict:
@@ -94,8 +97,9 @@ class TodayService:
 
         visible = self._identity.visible_scope_ids()
         now = self._clock()
+        unavailable: set[str] = set()
         deadlines = [
-            card for card in self._deadline_cards(visible, now) if card["card_id"] not in self._dismissed
+            card for card in self._deadline_cards(visible, now, unavailable) if card["card_id"] not in self._dismissed
         ]
         overdue = sorted((c for c in deadlines if c["why_now"] == "Overdue"), key=lambda c: c["at"])
         due_today = sorted((c for c in deadlines if c["why_now"] == "Due today"), key=lambda c: c["at"])
@@ -110,7 +114,7 @@ class TodayService:
         )
         candidates = overdue + due_today + active_projects
         item = self._with_attention(candidates[0], region="focus", now=now) if candidates else None
-        result = {"ok": True, "item": item}
+        result = {"ok": True, "item": item, "complete": not unavailable, "unavailable_sources": sorted(unavailable)}
         if item is not None:
             result["attention_cards"] = [item["attention"]]
         return result
@@ -125,10 +129,12 @@ class TodayService:
 
         visible = self._identity.visible_scope_ids()
         now = self._clock()
-        focus_id = (self.focus().get("item") or {}).get("card_id")
+        focus = self.focus()
+        focus_id = (focus.get("item") or {}).get("card_id")
+        unavailable = set(focus.get("unavailable_sources", ()))
         items = [
             card
-            for card in self._deadline_cards(visible, now)
+            for card in self._deadline_cards(visible, now, unavailable)
             if card["card_id"] not in self._dismissed and card["card_id"] != focus_id
         ]
         items.sort(key=lambda c: c["at"])
@@ -137,6 +143,8 @@ class TodayService:
             "ok": True,
             "items": canonical,
             "attention_cards": [item["attention"] for item in canonical],
+            "complete": not unavailable,
+            "unavailable_sources": sorted(unavailable),
         }
 
     def dismiss(self, *, card_id: str | None) -> dict:
@@ -159,12 +167,15 @@ class TodayService:
         ).to_dict()
         return enriched
 
-    def _authority_cards(self, now: datetime) -> list[dict]:
+    def _authority_cards(self, now: datetime, unavailable: set[str]) -> list[dict]:
         cards = []
         try:
-            pending = self._director.state().get("pending", [])
+            pending = self._director.state().get("pending")
+            if not isinstance(pending, list):
+                raise ValueError("invalid pending confirmation result")
         except Exception:
             pending = []
+            unavailable.add("home_authority")
         for request in pending:
             cards.append(
                 {
@@ -179,7 +190,12 @@ class TodayService:
                     "at": request.get("expires_at") or "",
                 }
             )
-        for job in self._model_jobs.list():
+        try:
+            jobs = self._model_jobs.list()
+        except Exception:
+            jobs = ()
+            unavailable.add("models")
+        for job in jobs:
             if job.state.value != "failed":
                 continue
             cards.append(
@@ -197,7 +213,7 @@ class TodayService:
             )
         return cards
 
-    def _deadline_cards(self, visible: tuple[str, ...], now: datetime) -> list[dict]:
+    def _deadline_cards(self, visible: tuple[str, ...], now: datetime, unavailable: set[str]) -> list[dict]:
         cards = []
         end_of_today = now.replace(hour=23, minute=59, second=59, microsecond=999999)
         for scope_id in visible:
@@ -218,9 +234,34 @@ class TodayService:
                         "at": task.due_at.isoformat(),
                     }
                 )
-        events = self._comms.list_events().get("events", [])
+        try:
+            calendar = self._comms.list_events()
+            if not isinstance(calendar, dict) or calendar.get("ok") is False:
+                raise ValueError("calendar observation unavailable")
+            events = calendar.get("events")
+            if not isinstance(events, list):
+                raise ValueError("calendar observation has invalid events")
+            status = calendar.get("status")
+            source_errors = calendar.get("source_errors")
+            if (not isinstance(status, dict) or status.get("ok") is False or
+                    status.get("configured") is not True or not isinstance(source_errors, list) or source_errors or
+                    not isinstance(status.get("sources"), list) or
+                    any(not isinstance(source, dict) or source.get("read") is not True
+                        for source in status.get("sources", ()))):
+                unavailable.add("calendar")
+        except Exception:
+            events = []
+            unavailable.add("calendar")
         for event in events:
-            start = datetime.fromisoformat(event["start_at"])
+            try:
+                start = datetime.fromisoformat(event["start_at"])
+                if start.tzinfo is None or start.utcoffset() is None:
+                    raise ValueError("calendar time must be timezone-aware")
+                if not isinstance(event.get("event_id"), str) or not isinstance(event.get("title"), str) or not isinstance(event.get("resource_id"), str):
+                    raise ValueError("calendar event is incomplete")
+            except (AttributeError, KeyError, TypeError, ValueError):
+                unavailable.add("calendar")
+                continue
             if start < now or start > now + timedelta(hours=48):
                 continue
             cards.append(

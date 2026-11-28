@@ -238,7 +238,7 @@ class ContextAssembler:
             )
             for hit in hits:
                 record = self._resources.get(hit.resource_id)
-                if record is not None:
+                if record is not None and record.scope_id in scopes and (request.include_stale or not record.stale):
                     result.append(self._resource_candidate(record, hit.score, hit.reason, request))
             return result
         for record in self._resources.list_all():
@@ -307,6 +307,7 @@ class ContextAssembler:
                         observed_at=claim.created_at,
                         confidence=None if freshness in (Freshness.STALE, Freshness.UNAVAILABLE) else claim.confidence,
                         ranking_reason=reason,
+                        claim_state=claim.state.value,
                     ),
                     score=0.8 * claim.confidence,
                 )

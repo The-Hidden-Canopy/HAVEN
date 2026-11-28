@@ -22,6 +22,23 @@ _DEFAULT_CLOCK = lambda: datetime.now(timezone.utc)  # noqa: E731
 # "wake/due" -- the first version uses a fixed window rather than trying to
 # infer a per-item wake time from evidence the source adapters don't supply).
 _SNOOZE_DURATION = timedelta(hours=4)
+_SOURCE_LABELS = {
+    "AuthoritySource": "authority",
+    "ModelSource": "models",
+    "TaskSource": "tasks",
+    "ProjectSource": "projects",
+    "KnowledgeSource": "knowledge",
+    "ProviderSource": "providers",
+    "DecisionSource": "decisions",
+}
+_SAFE_SUBSOURCE_LABELS = frozenset({"home_authority", "computer_authority", "providers"})
+
+
+def _aware_now(clock) -> datetime:
+    value = clock()
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("attention clock must return a timezone-aware datetime")
+    return value
 
 
 class AttentionSource(Protocol):
@@ -79,15 +96,32 @@ class NeedsYouService:
 
     # -- the projection --------------------------------------------------------
 
-    def _collect_raw(self, now: datetime) -> list[AttentionItem]:
+    def _collect_raw(self, now: datetime) -> tuple[list[AttentionItem], tuple[str, ...]]:
         visible = self._identity.visible_scope_ids()
         raw: list[AttentionItem] = []
+        unavailable: set[str] = set()
         for source in self._sources:
+            label = _SOURCE_LABELS.get(type(source).__name__, "other")
             try:
-                raw.extend(source.collect(now=now, visible_scope_ids=visible))
+                collect_with_status = getattr(source, "collect_with_status", None)
+                if callable(collect_with_status):
+                    items, missing = collect_with_status(now=now, visible_scope_ids=visible)
+                    if not isinstance(missing, (list, tuple)):
+                        raise TypeError("invalid source availability")
+                    for item in missing:
+                        unavailable.add(item if isinstance(item, str) and item in _SAFE_SUBSOURCE_LABELS else label)
+                else:
+                    items = source.collect(now=now, visible_scope_ids=visible)
+                if not isinstance(items, (list, tuple)):
+                    raise TypeError("invalid attention source result")
+                for item in items:
+                    if isinstance(item, AttentionItem):
+                        raw.append(item)
+                    else:
+                        unavailable.add(label)
             except Exception:
-                continue
-        return raw
+                unavailable.add(label)
+        return raw, tuple(sorted(unavailable))
 
     def _deduplicate(self, items: list[AttentionItem]) -> list[AttentionItem]:
         """Collapse candidates that share a `source_ref` (spec 3.4) --
@@ -101,8 +135,9 @@ class NeedsYouService:
         return list(seen.values())
 
     def list_open(self) -> dict:
-        now = self._clock()
-        raw = self._deduplicate(self._collect_raw(now))
+        now = _aware_now(self._clock)
+        collected, unavailable = self._collect_raw(now)
+        raw = self._deduplicate(collected)
         open_items = []
         for item in raw:
             if item.source_ref in self._dismissed:
@@ -128,13 +163,16 @@ class NeedsYouService:
             "count": len(open_items),
             "items": [item.to_dict() for item in open_items],
             "generated_at": now.isoformat(),
+            "complete": not unavailable,
+            "unavailable_sources": list(unavailable),
         }
 
     # -- lifecycle actions (spec 5.1) -------------------------------------------
 
     def _find_open(self, source_ref: str) -> AttentionItem | None:
-        now = self._clock()
-        for item in self._deduplicate(self._collect_raw(now)):
+        now = _aware_now(self._clock)
+        collected, _unavailable = self._collect_raw(now)
+        for item in self._deduplicate(collected):
             if item.source_ref == source_ref:
                 return item
         return None
@@ -149,7 +187,7 @@ class NeedsYouService:
         if item.dismissibility == Dismissibility.NONE:
             return {"ok": False, "error": "authority items cannot be snoozed"}
         with self._lock:
-            self._snoozed_until[source_ref] = self._clock() + _SNOOZE_DURATION
+            self._snoozed_until[source_ref] = _aware_now(self._clock) + _SNOOZE_DURATION
             self._save_state()
         return {"ok": True, "snoozed_until": self._snoozed_until[source_ref].isoformat()}
 

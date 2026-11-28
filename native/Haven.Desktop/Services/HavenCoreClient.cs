@@ -101,6 +101,9 @@ public sealed class HavenCoreClient : IAsyncDisposable
     public Task<JsonElement> AskAsync(string text, CancellationToken cancellationToken = default) =>
         RequestResultAsync("composer.ask", new { text }, cancellationToken);
 
+    public Task<JsonElement> FindLocalEvidenceAsync(string query, CancellationToken cancellationToken = default) =>
+        RequestResultAsync("context.answer", new { query }, cancellationToken);
+
     public Task<JsonElement> GetSetupStatusAsync(CancellationToken cancellationToken = default) =>
         RequestResultAsync("setup.status", new { }, cancellationToken);
 

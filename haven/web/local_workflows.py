@@ -18,6 +18,7 @@ from haven.decisions import DecisionService, DecisionStore
 from haven.decisions.api import DecisionAPI
 from haven.decisions.models import DecisionContext
 from haven.extensions import FeatureContext, FeatureLifecycle, FeatureLifecycleError, bundled_feature_releases
+from haven.extensions.reviewed_artifacts import REVIEWED_ARTIFACT_OPERATIONS, reviewed_artifact_features
 from haven.faults import public_failure
 from haven.marketplace import ProductError, create_local_fixture_manager
 from haven.web.marketplace_lifecycle_api import product_action
@@ -46,11 +47,32 @@ class LocalWorkflows:
         self.decision_api = DecisionAPI(decisions=self.decisions, default_scope=lambda: host.identity.personal_scope_id)
         self.ghost_teacher_bindings = None
         self._owns_ghost_teacher_bindings = False
+        self._traceglass_routes = None
+        self._traceglass_broker = None
         try:
             releases = bundled_feature_releases()
             operations = {"decisions.context": self.decision_context}
-            self._traceglass_routes = None
-            broker = getattr(host, "traceglass_broker", None)
+            try:
+                reviewed_releases, reviewed_operations = reviewed_artifact_features()
+            except (ImportError, ValueError, TypeError) as exc:
+                self._failure("feature_lifecycle_unavailable", "features.list", exc,
+                              "Reviewed artifact inspectors unavailable.")
+            else:
+                releases += reviewed_releases
+                operations.update(reviewed_operations)
+            # Host-provided explicit selection is independent of installed packages.
+            # Never discover, import, or accept a plugin selection from request data.
+            from haven.extensions.reviewed_local_plugins import add_reviewed_local_plugins
+            selected = getattr(host, "reviewed_local_plugins", ())
+            selected_valid = True
+            try:
+                releases, operations = add_reviewed_local_plugins(releases, operations, selected)
+            except (ValueError, TypeError, AttributeError) as exc:
+                selected_valid = False
+                self._failure("feature_lifecycle_unavailable", "features.list", exc,
+                              "Reviewed local plugins unavailable.")
+            selected_ids = {release.feature_id for release in releases}
+            broker = getattr(host, "traceglass_broker", None) if selected_valid and "traceglass" not in selected_ids else None
             self._traceglass_broker = broker
             if broker is not None:
                 # This import is only enabled by the host-reviewed private integration.
@@ -73,7 +95,8 @@ class LocalWorkflows:
                                    OPERATIONS[2]: safe(service.export_package), OPERATIONS[3]: safe(service.capture)})
             # Only a host-reviewed factory may attach private local bindings.
             # Importable packages alone never grant activation or data access.
-            bindings = getattr(host, "ghost_teacher_bindings", None)
+            bindings = (getattr(host, "ghost_teacher_bindings", None)
+                        if selected_valid and "haven.ghost-teacher" not in selected_ids else None)
             if bindings is not None:
                 from ghost_teacher.haven_host_patch import ghost_teacher_release, ghost_teacher_operations
                 self.ghost_teacher_bindings = bindings
@@ -117,6 +140,7 @@ class LocalWorkflows:
         # Keep feature invocation and all TraceGlass operations owner-only.
         mutations |= {"traceglass.inspect", "traceglass.verify_package", "traceglass.export_package", "traceglass.capture"}
         mutations.add("ghost_teacher.command")
+        mutations |= REVIEWED_ARTIFACT_OPERATIONS
         if operation not in read | mutations:
             return False
         principal = self.host.identity.current_principal()

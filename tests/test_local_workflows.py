@@ -81,6 +81,9 @@ def test_memory_features_real_dispatch_restart_history_and_rebuild(tmp_path):
                        expected_revision=1, status="accepted", selected_option_id="plain",
                        rationale="The owner chose the readable format", review_ref="human-review:sample")
         assert accepted["ok"], accepted
+        core_context = ipc(dispatcher, "decisions.context", decision_id=decision_id, limit=1)
+        assert core_context["context"]["decisions"][0]["decision_id"] == decision_id
+        assert core_context["context"]["decisions"][0]["direction"] == "Plain text"
         assert feature(dispatcher, "stage", "1.0.0")["ok"]
         assert feature(dispatcher, "install")["ok"]
         assert feature(dispatcher, "enable")["ok"]
@@ -104,6 +107,9 @@ def test_memory_features_real_dispatch_restart_history_and_rebuild(tmp_path):
         assert feature(dispatcher, "disable")["ok"]
         assert not feature(dispatcher, "run")["ok"]
         assert feature(dispatcher, "uninstall")["ok"]
+        # Removing the optional feature must not remove the Core decision view.
+        core_context = ipc(dispatcher, "decisions.context", decision_id=decision_id, limit=1)
+        assert core_context["context"]["decisions"][0]["decision_id"] == decision_id
 
 
 def product(server, action, version=None, **extra):

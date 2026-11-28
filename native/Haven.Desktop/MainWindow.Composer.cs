@@ -43,15 +43,25 @@ public sealed partial class MainWindow
             return;
         }
         var text = ComposerInput.Text.Trim();
+        var localEvidence = ComposerLocalEvidence.IsChecked == true;
         _composerBusy = true;
+        ComposerLocalEvidence.IsEnabled = false;
         ComposerSendButton.IsEnabled = false;
         ComposerThinking.Visibility = Visibility.Visible;
         ComposerStatus.Text = "";
         try
         {
-            var state = await _client.AskAsync(text);
+            if (localEvidence)
+            {
+                var evidence = await _client.FindLocalEvidenceAsync(text);
+                RenderContextEvidence(evidence, text);
+            }
+            else
+            {
+                var state = await _client.AskAsync(text);
+                RenderComposerAnswer(state, text);
+            }
             ComposerInput.Text = "";
-            RenderComposerAnswer(state, text);
         }
         catch (Exception ex)
         {
@@ -62,9 +72,63 @@ public sealed partial class MainWindow
             // One-shot control: the send button returns to idle however the
             // request ended (spec 12).
             _composerBusy = false;
+            ComposerLocalEvidence.IsEnabled = true;
             ComposerSendButton.IsEnabled = true;
             ComposerThinking.Visibility = Visibility.Collapsed;
         }
+    }
+
+    private void RenderContextEvidence(JsonElement result, string question)
+    {
+        ComposerResults.Children.Clear();
+        ComposerResults.Visibility = Visibility.Visible;
+        var panel = new StackPanel { Spacing = 8 };
+        TextBlock Text(string value, string style) => new()
+        {
+            Text = value,
+            Style = (Style)Application.Current.Resources[style],
+            TextWrapping = TextWrapping.Wrap,
+        };
+        panel.Children.Add(Text(question, "HavenMetadataTextStyle"));
+        if (GetString(result, "mode") != "local_evidence" ||
+            !result.TryGetProperty("bundle", out var bundle) ||
+            bundle.ValueKind != JsonValueKind.Object)
+        {
+            panel.Children.Add(Text("Evidence is unavailable. No action was taken.", "HavenBodyTextStyle"));
+        }
+        else
+        {
+            panel.Children.Add(Text(GetString(result, "summary") ?? "Local evidence", "HavenBodyTextStyle"));
+            var i = 0;
+            foreach (var record in Enumerate(bundle, "slices"))
+            {
+                var sources = string.Join(", ", Enumerate(record, "source_refs")
+                    .Where(value => value.ValueKind == JsonValueKind.String)
+                    .Select(value => value.GetString()));
+                var state = GetString(record, "claim_state");
+                var heading = $"[{++i}] {GetString(record, "title") ?? "Record"}";
+                panel.Children.Add(Text(heading, "HavenBodyTextStyle"));
+                panel.Children.Add(Text(
+                    $"{GetString(record, "domain")} | {GetString(record, "evidence_kind")} | {GetString(record, "freshness")}"
+                    + (string.IsNullOrEmpty(state) ? "" : $" | belief: {state}"),
+                    "HavenMetadataTextStyle"));
+                panel.Children.Add(Text(GetString(record, "excerpt") ?? "",
+                    "HavenBodyTextStyle"));
+                panel.Children.Add(Text(
+                    $"Record: {GetString(record, "ref") ?? "unavailable"} | Sources: {(sources.Length == 0 ? "unavailable" : sources)}",
+                    "HavenMetadataTextStyle"));
+            }
+            var unavailable = string.Join(", ", Enumerate(bundle, "unavailable_domains")
+                .Where(value => value.ValueKind == JsonValueKind.String)
+                .Select(value => value.GetString()));
+            if (unavailable.Length > 0)
+                panel.Children.Add(Text($"Unavailable sources: {unavailable}", "HavenMetadataTextStyle"));
+        }
+        ComposerResults.Children.Add(new Border
+        {
+            Style = (Style)Application.Current.Resources["HavenCardStyle"],
+            Child = new ScrollViewer { Content = panel, MaxHeight = 280 },
+        });
     }
 
     private void RenderComposerAnswer(JsonElement state, string question)

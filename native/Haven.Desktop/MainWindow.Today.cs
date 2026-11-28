@@ -102,10 +102,63 @@ public sealed partial class MainWindow
         await LoadTodaySnapshotAsync();
     }
 
+    private bool _tourInstalled;
+    private bool _tourOpen;
+
+    private void EnsureOptionalTour()
+    {
+        if (_tourInstalled) return;
+        _tourInstalled = true;
+        var tour = new StackPanel { Spacing = 8 };
+        tour.Children.Add(WorkflowText("New to HAVEN? Take a short tour, or skip it and start working."));
+        tour.Children.Add(WorkflowButton("Take the optional tour", ShowOptionalTourAsync));
+        TodayPanel.Children.Insert(1, WrapCard(tour));
+    }
+
+    private async Task ShowOptionalTourAsync()
+    {
+        if (_tourOpen) return;
+        _tourOpen = true;
+        var steps = new (string Title, string Explanation)[]
+        {
+            ("Today and Needs You", "Review what needs attention. Follow a card to its source before making a decision."),
+            ("Tasks and projects", "Record commitments, inspect progress, and review unresolved goals. A review does not execute work."),
+            ("Memory and evidence", "Inspect learned records, their source and certainty. Use Find local evidence in the composer to search without running an action."),
+            ("Connect where you work", "Open Computer, Communications, Home or Models to add optional sources. You can keep HAVEN local and use it without connecting everything."),
+            ("Your appearance and controls", "Use Settings to choose an appearance and density. The normal composer can propose actions; review the authority prompts. This tour changes no settings."),
+        };
+        try
+        {
+            var index = 0;
+            while (index >= 0 && index < steps.Length)
+            {
+                var step = steps[index];
+                var content = new StackPanel { Spacing = 8 };
+                content.Children.Add(WorkflowText($"Step {index + 1} of {steps.Length}"));
+                content.Children.Add(WorkflowText(step.Explanation));
+                var dialog = new ContentDialog
+                {
+                    XamlRoot = Content.XamlRoot,
+                    Title = step.Title,
+                    Content = content,
+                    PrimaryButtonText = index == steps.Length - 1 ? "Finish" : "Next",
+                    SecondaryButtonText = index > 0 ? "Back" : "",
+                    CloseButtonText = "Skip tour",
+                };
+                var result = await dialog.ShowAsync();
+                if (result == ContentDialogResult.None) break;
+                index += result == ContentDialogResult.Secondary ? -1 : 1;
+            }
+        }
+        finally { _tourOpen = false; }
+    }
+
     private async Task LoadTodaySnapshotAsync()
     {
+        EnsureOptionalTour();
         if (_client is null)
         {
+            MarkTodayUnavailable();
             return;
         }
         try
@@ -133,13 +186,23 @@ public sealed partial class MainWindow
                 ? errorValues.GetArrayLength()
                 : 0;
             TodayStatus.Text = errors > 0
-                ? $"{errors} Today section{(errors == 1 ? " is" : "s are")} temporarily unavailable."
+                ? $"{errors} Today section{(errors == 1 ? " has" : "s have")} unavailable or unconfigured sources."
                 : "";
         }
         catch (Exception)
         {
-            TodayStatus.Text = "Could not load today's summary. Try again when HAVEN Core is connected.";
+            MarkTodayUnavailable();
         }
+    }
+
+    private void MarkTodayUnavailable()
+    {
+        TodayGrid.Visibility = Visibility.Collapsed;
+        TodayEmptyCard.Visibility = Visibility.Collapsed;
+        TodayPendingBanner.Visibility = Visibility.Collapsed;
+        ShellNeedsYouBadge.Visibility = Visibility.Collapsed;
+        HeroNeedsYouButton.Visibility = Visibility.Collapsed;
+        TodayStatus.Text = "Could not load today's summary. Try again when HAVEN Core is connected.";
     }
 
     private void RenderReplies(JsonElement replies)
@@ -184,12 +247,22 @@ public sealed partial class MainWindow
                 throw new InvalidOperationException("This section is temporarily unavailable.");
             }
             var rows = Enumerate(result.GetProperty(arrayProperty)).Take(take).ToList();
-            if (rows.Count == 0)
+            var complete = !result.TryGetProperty("complete", out var completeValue) ||
+                completeValue.ValueKind == JsonValueKind.True;
+            if (rows.Count == 0 && complete)
             {
                 card.Visibility = Visibility.Collapsed;
                 return false;
             }
             card.Visibility = Visibility.Visible;
+            if (!complete)
+            {
+                host.Children.Add(new TextBlock
+                {
+                    Text = "This section has unavailable or unconfigured sources; the list may be incomplete.",
+                    TextWrapping = TextWrapping.Wrap,
+                });
+            }
             foreach (var row in rows)
             {
                 host.Children.Add(makeRow(row));
@@ -225,12 +298,18 @@ public sealed partial class MainWindow
             });
             return Task.FromResult(true);
         }
+        var complete = focusRegion.TryGetProperty("complete", out var completeValue) &&
+            completeValue.ValueKind == JsonValueKind.True;
         if (!focusRegion.TryGetProperty("item", out var item) || item.ValueKind != JsonValueKind.Object)
         {
-            TodayFocusCard.Visibility = Visibility.Collapsed;
-            return Task.FromResult(false);
+            TodayFocusCard.Visibility = complete ? Visibility.Collapsed : Visibility.Visible;
+            if (!complete)
+                TodayFocusHost.Children.Add(new TextBlock { Text = "Some sources are unavailable or not configured; Focus may be incomplete.", TextWrapping = TextWrapping.Wrap });
+            return Task.FromResult(!complete);
         }
         TodayFocusCard.Visibility = Visibility.Visible;
+        if (!complete)
+            TodayFocusHost.Children.Add(new TextBlock { Text = "Some sources are unavailable or not configured; Focus may be incomplete.", TextWrapping = TextWrapping.Wrap });
         TodayFocusHost.Children.Add(MakeTodayCard(item, focusStyle: true));
         return Task.FromResult(true);
     }
@@ -252,12 +331,18 @@ public sealed partial class MainWindow
             return Task.FromResult(true);
         }
         var items = Enumerate(upcomingRegion, "items").ToList();
+        var complete = upcomingRegion.TryGetProperty("complete", out var completeValue) &&
+            completeValue.ValueKind == JsonValueKind.True;
         if (items.Count == 0)
         {
-            TodayUpcomingCard.Visibility = Visibility.Collapsed;
-            return Task.FromResult(false);
+            TodayUpcomingCard.Visibility = complete ? Visibility.Collapsed : Visibility.Visible;
+            if (!complete)
+                TodayUpcomingHost.Children.Add(new TextBlock { Text = "Some sources are unavailable or not configured; Upcoming may be incomplete.", TextWrapping = TextWrapping.Wrap });
+            return Task.FromResult(!complete);
         }
         TodayUpcomingCard.Visibility = Visibility.Visible;
+        if (!complete)
+            TodayUpcomingHost.Children.Add(new TextBlock { Text = "Some sources are unavailable or not configured; Upcoming may be incomplete.", TextWrapping = TextWrapping.Wrap });
         foreach (var item in items)
         {
             TodayUpcomingHost.Children.Add(MakeTodayCard(item, focusStyle: false));
@@ -290,27 +375,47 @@ public sealed partial class MainWindow
 
         var items = Enumerate(needsYouRegion, "items").ToList();
         var count = (int)GetInt(needsYouRegion, "count");
+        // Older or partially unavailable Core projections do not prove that
+        // the observed count is the complete set of pending items.
+        var complete = needsYouRegion.TryGetProperty("complete", out var completeValue) &&
+            completeValue.ValueKind == JsonValueKind.True;
 
         var authorityCount = items.Count(item => GetString(item, "kind") == "authority");
         TodayPendingBanner.Visibility = authorityCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         TodayPendingText.Text = authorityCount > 0
-            ? $"{authorityCount} action{(authorityCount == 1 ? " is" : "s are")} waiting for your approval."
+            ? $"{(complete ? "" : "At least ")}{authorityCount} action{(authorityCount == 1 ? " is" : "s are")} waiting for your approval."
             : "";
 
         ShellNeedsYouBadge.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        ShellNeedsYouBadgeText.Text = count.ToString();
+        ShellNeedsYouBadgeText.Text = complete ? count.ToString() : $"{count}+";
         HeroNeedsYouButton.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        HeroNeedsYouCountText.Text = count.ToString();
+        HeroNeedsYouCountText.Text = complete ? count.ToString() : $"{count}+";
 
         if (count == 0)
         {
-            TodayNeedsYouCard.Visibility = Visibility.Collapsed;
+            TodayNeedsYouCard.Visibility = complete ? Visibility.Collapsed : Visibility.Visible;
             TodayNeedsYouCountChip.Visibility = Visibility.Collapsed;
-            return Task.FromResult(false);
+            if (!complete)
+            {
+                TodayNeedsYouHost.Children.Add(new TextBlock
+                {
+                    Text = "Some Needs You sources are unavailable; the list may be incomplete.",
+                    TextWrapping = TextWrapping.Wrap,
+                });
+            }
+            return Task.FromResult(!complete);
         }
         TodayNeedsYouCard.Visibility = Visibility.Visible;
         TodayNeedsYouCountChip.Visibility = Visibility.Visible;
-        TodayNeedsYouCountText.Text = count.ToString();
+        TodayNeedsYouCountText.Text = complete ? count.ToString() : $"{count}+";
+        if (!complete)
+        {
+            TodayNeedsYouHost.Children.Add(new TextBlock
+            {
+                Text = "Some sources are unavailable; more items may be waiting.",
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
         foreach (var item in items.Take(3))
         {
             TodayNeedsYouHost.Children.Add(MakeNeedsYouRow(item, showSnooze: true));
@@ -422,17 +527,25 @@ public sealed partial class MainWindow
         try
         {
             var result = await _client.GetNeedsYouAsync();
+            if (result.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.False)
+                throw new InvalidOperationException("Needs You is unavailable.");
+            var complete = result.TryGetProperty("complete", out var completeValue) &&
+                completeValue.ValueKind == JsonValueKind.True;
             var items = Enumerate(result, "items")
                 .Where(item => !_needsYouPaneAuthorityOnly || GetString(item, "kind") == "authority")
                 .ToList();
             if (items.Count == 0)
             {
-                NeedsYouPaneStatus.Text = _needsYouPaneAuthorityOnly
-                    ? "Nothing is waiting for your approval right now."
-                    : "Nothing is waiting on you right now.";
+                NeedsYouPaneStatus.Text = !complete
+                    ? "Some sources are unavailable; the list may be incomplete."
+                    : _needsYouPaneAuthorityOnly
+                        ? "Nothing is waiting for your approval right now."
+                        : "Nothing is waiting on you right now.";
                 return;
             }
-            NeedsYouPaneStatus.Text = $"{items.Count} item{(items.Count == 1 ? "" : "s")}.";
+            NeedsYouPaneStatus.Text = complete
+                ? $"{items.Count} item{(items.Count == 1 ? "" : "s")}."
+                : $"{items.Count} available item{(items.Count == 1 ? "" : "s")}; some sources are unavailable.";
             foreach (var item in items)
             {
                 NeedsYouPaneHost.Children.Add(MakeNeedsYouRow(item, showSnooze: true));
@@ -488,6 +601,15 @@ public sealed partial class MainWindow
             Style = (Style)Application.Current.Resources["HavenMetadataTextStyle"],
             TextTrimming = TextTrimming.CharacterEllipsis,
         });
+        if (file.TryGetProperty("stale", out var stale) && stale.ValueKind == JsonValueKind.True)
+        {
+            row.Children.Add(new TextBlock
+            {
+                Text = "Stored file observation is stale.",
+                Style = (Style)Application.Current.Resources["HavenMetadataTextStyle"],
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
         return row;
     }
 

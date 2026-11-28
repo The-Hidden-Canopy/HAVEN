@@ -85,6 +85,7 @@ class EvidenceSlice:
     observed_at: datetime | None = None
     confidence: float | None = None
     ranking_reason: str = ""
+    claim_state: str | None = None
 
     def __post_init__(self) -> None:
         for field_name in ("ref", "scope_id", "domain", "title"):
@@ -112,6 +113,10 @@ class EvidenceSlice:
             raise ValueError("confidence must be between 0.0 and 1.0 when supplied")
         if not isinstance(self.ranking_reason, str):
             raise ValueError("ranking_reason must be a string")
+        if self.claim_state is not None and self.claim_state not in {
+            "observed", "reported", "inferred", "corroborated", "disputed", "stale", "unavailable"
+        }:
+            raise ValueError("claim_state must be a known belief state")
 
 
 @dataclass(frozen=True)

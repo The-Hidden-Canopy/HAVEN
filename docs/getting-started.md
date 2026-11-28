@@ -94,6 +94,23 @@ provider** action. Settings remains useful for storage, startup, privacy,
 diagnostics, and other control-boundary choices; it is not the automatic home
 for every connection.
 
+## Optional native tour and review surfaces
+
+The Today page offers a short optional tour. Choose it when wanted, advance or
+return between steps, or skip at any point. It does not change settings.
+
+The native composer has a **Find local evidence (read-only)** option for
+searching visible records by word or phrase. It shows evidence type,
+freshness, claim belief state and source references; it does not send a model
+request, propose an action or execute anything.
+
+**Memory** exposes the Core decision register's bounded evidence inspector and
+the existing authorized shared-session controls directly, independently of
+optional plugin availability. Shared sessions still require an explicitly
+configured provider and current grants. **Tasks** includes a read-only goal
+review that marks runs with unknown outcomes requiring reconciliation; it does
+not resolve or dispatch them.
+
 ## Your first useful session
 
 After setup, use this loop:

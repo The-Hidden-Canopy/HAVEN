@@ -56,7 +56,7 @@ def test_acceptance_flow_create_attach_depend_complete_with_evidence(server) -> 
     assert attached["result"]["ok"] is True
     listed = _dispatch(instance, "projects.attached", {"project_id": project["project_id"]})
     assert [row["resource_id"] for row in listed["result"]["resources"]] == ["file:proposal.docx"]
-    assert project["files_count"] == 0 or True  # counts refresh on the next list
+    assert project["files_count"] == 0  # original snapshot remains unchanged
     refreshed = _dispatch(instance, "projects.get", {"project_id": project["project_id"]})
     assert refreshed["result"]["project"]["files_count"] == 1
 

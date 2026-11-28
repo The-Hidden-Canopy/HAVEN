@@ -19,11 +19,11 @@ from uuid import uuid4
 SCHEMA_VERSION = 1
 SUBSYSTEMS = (
     "actions", "alerts", "application", "attention", "audit", "authority",
-    "automation", "backup", "browser", "cameras", "comms", "config", "core",
+    "automation", "backup", "browser", "cameras", "comms", "config", "context", "core",
     "credentials", "decisions", "desktop", "devices", "discovery", "domains",
-    "execution", "export", "extensions", "external_agents", "graph", "handoffs", "history",
+    "execution", "export", "extensions", "external_agents", "goals", "graph", "handoffs", "history",
     "identity", "intelligence", "integrations", "ipc", "knowledge", "marketplace",
-    "memory", "models", "network", "ontology", "perception", "plugins", "providers",
+    "memory", "models", "network", "ontology", "perception", "plans", "plugins", "providers",
     "projects", "recovery", "resources", "rooms", "people", "contexts", "scheduler", "scopes", "search", "speech",
     "storage", "sync", "tasks", "today", "trace", "web", "windows", "android_bridge", "session_bridge",
 )

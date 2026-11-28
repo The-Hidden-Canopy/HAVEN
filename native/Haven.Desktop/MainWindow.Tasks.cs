@@ -11,6 +11,71 @@ namespace Haven.Desktop;
 public sealed partial class MainWindow
 {
     // -- tasks -------------------------------------------------------------------
+    private StackPanel? _goalReviewPanel;
+
+    private void EnsureGoalReviewPanel()
+    {
+        if (_goalReviewPanel is not null) return;
+        _goalReviewPanel = new StackPanel { Spacing = 8 };
+        var review = new StackPanel { Spacing = 8 };
+        review.Children.Add(WorkflowText("Goals and review"));
+        review.Children.Add(WorkflowText("Inspect durable goal progress and uncertain outcomes. No action is submitted here."));
+        review.Children.Add(WorkflowButton("Review goals", RefreshGoalReviewAsync));
+        review.Children.Add(_goalReviewPanel);
+        TasksPanel.Children.Add(WrapCard(review));
+    }
+
+    private async Task RefreshGoalReviewAsync()
+    {
+        if (_client is null || _goalReviewPanel is null) return;
+        var client = _client;
+        var panel = _goalReviewPanel;
+        panel.Children.Clear();
+        panel.Children.Add(WorkflowText("Loading goals."));
+        JsonElement result;
+        try
+        {
+            result = await client.LocalWorkflowAsync("goals.list", new { });
+            WorkflowSuccess(result);
+        }
+        catch (Exception ex)
+        {
+            panel.Children.Clear();
+            panel.Children.Add(WorkflowText($"Goals unavailable: {NativeFaults.Message(ex)}"));
+            return;
+        }
+        if (!ReferenceEquals(client, _client))
+        {
+            panel.Children.Clear();
+            return;
+        }
+        var goals = Enumerate(result, "goals").ToList();
+        panel.Children.Clear();
+        if (goals.Count == 0)
+        {
+            panel.Children.Add(WorkflowText("No visible goals recorded."));
+            return;
+        }
+        foreach (var goal in goals.Take(12))
+        {
+            var card = new StackPanel { Spacing = 4 };
+            card.Children.Add(WorkflowText(GetString(goal, "objective") ?? "Goal"));
+            card.Children.Add(WorkflowText($"State: {GetString(goal, "status") ?? "unknown"} | Revision: {GetInt(goal, "revision")}"));
+            var steps = Enumerate(goal, "steps").ToList();
+            card.Children.Add(WorkflowText($"{steps.Count} planned step(s)"));
+            var unresolved = Enumerate(goal, "runs").Where(run =>
+                run.TryGetProperty("reconciliation_required", out var required) && required.ValueKind == JsonValueKind.True).ToList();
+            if (unresolved.Count > 0)
+            {
+                card.Children.Add(WorkflowText($"{unresolved.Count} run(s) need reconciliation; completion is unknown."));
+                foreach (var run in unresolved.Take(8))
+                    card.Children.Add(WorkflowText($"Step {GetString(run, "step_id") ?? "unknown"}: {GetString(run, "state") ?? "unknown"}"));
+            }
+            panel.Children.Add(WrapCard(card));
+        }
+        if (goals.Count > 12)
+            panel.Children.Add(WorkflowText("Only the first 12 visible goals are shown."));
+    }
 
     private async void OnTasksRefreshClicked(object sender, RoutedEventArgs args)
     {
@@ -26,6 +91,7 @@ public sealed partial class MainWindow
         }
         try
         {
+            EnsureGoalReviewPanel();
             var result = await _client.GetTasksAsync(_taskView);
             TasksErrorText.Text = "";
             TasksStatusText.Text = "";

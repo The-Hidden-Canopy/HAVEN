@@ -11,6 +11,7 @@ permission request.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import datetime
 
 from ..domain import AttentionActionRef, AttentionItem, AttentionKind, AttentionSeverity, Dismissibility, RouteRef
@@ -30,24 +31,34 @@ class AuthoritySource:
         self._identity = identity
 
     def collect(self, *, now: datetime, visible_scope_ids: tuple[str, ...] | None = None) -> list[AttentionItem]:
-        items: list[AttentionItem] = []
-        items.extend(self._device_and_external_pending(now))
-        items.extend(self._computer_pending())
+        items, _unavailable = self.collect_with_status(now=now, visible_scope_ids=visible_scope_ids)
         return items
 
-    def _device_and_external_pending(self, now: datetime) -> list[AttentionItem]:
-        try:
-            pending = self._director.pending_requests
-        except Exception:
-            pending = ()
-        items = []
+    def collect_with_status(
+        self, *, now: datetime, visible_scope_ids: tuple[str, ...] | None = None
+    ) -> tuple[list[AttentionItem], tuple[str, ...]]:
+        items: list[AttentionItem] = []
+        unavailable: list[str] = []
+        for label, reader in (
+            ("home_authority", lambda: self._device_and_external_pending(now)),
+            ("computer_authority", self._computer_pending),
+        ):
+            try:
+                items.extend(reader())
+            except Exception:
+                unavailable.append(label)
+        return items, tuple(unavailable)
+
+    def _device_and_external_pending(self, now: datetime) -> Iterator[AttentionItem]:
+        pending = self._director.pending_requests
+        incomplete = False
         for request in pending:
-            external = request.external_connection_id is not None
-            source_domain = "external_agents" if external else "home"
-            title = request.title or "A decision is waiting"
-            why_now = request.detail or "Your approval is required before anything changes."
-            items.append(
-                AttentionItem(
+            try:
+                external = request.external_connection_id is not None
+                source_domain = "external_agents" if external else "home"
+                title = request.title or "A decision is waiting"
+                why_now = request.detail or "Your approval is required before anything changes."
+                yield AttentionItem(
                     attention_id=f"authority:pending:{request.request_id}",
                     kind=AttentionKind.AUTHORITY,
                     severity=AttentionSeverity.HIGH,
@@ -64,22 +75,21 @@ class AuthoritySource:
                     available_actions=(AttentionActionRef(action="review", label="Review"),),
                     dismissibility=Dismissibility.NONE,
                 )
-            )
-        return items
+            except (AttributeError, TypeError, ValueError):
+                incomplete = True
+        if incomplete:
+            raise ValueError("one or more pending confirmations were unavailable")
 
-    def _computer_pending(self) -> list[AttentionItem]:
+    def _computer_pending(self) -> Iterator[AttentionItem]:
         if self._computer_actions is None:
-            return []
-        try:
-            pending = self._computer_actions.list_pending()
-        except Exception:
-            pending = ()
-        items = []
+            return
+        pending = self._computer_actions.list_pending()
+        incomplete = False
         for request in pending:
-            label = _ACTION_LABEL.get(request.action, f"'{request.action}'")
-            why_now = f"{label} requires confirmation before HAVEN can execute it."
-            items.append(
-                AttentionItem(
+            try:
+                label = _ACTION_LABEL.get(request.action, f"'{request.action}'")
+                why_now = f"{label} requires confirmation before HAVEN can execute it."
+                yield AttentionItem(
                     attention_id=f"authority:computer:{request.request_id}",
                     kind=AttentionKind.AUTHORITY,
                     severity=AttentionSeverity.HIGH,
@@ -95,8 +105,10 @@ class AuthoritySource:
                     available_actions=(AttentionActionRef(action="review", label="Review"),),
                     dismissibility=Dismissibility.NONE,
                 )
-            )
-        return items
+            except (AttributeError, TypeError, ValueError):
+                incomplete = True
+        if incomplete:
+            raise ValueError("one or more computer confirmations were unavailable")
 
 
 __all__ = ["AuthoritySource"]

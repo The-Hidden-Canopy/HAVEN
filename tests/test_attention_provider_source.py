@@ -80,3 +80,10 @@ def test_provider_source_marks_expired_credentials_and_ignores_unbounded_ones():
 
     assert [item.source_ref for item in items] == ["credential:cred-expired"]
     assert items[0].expires_at == NOW - timedelta(minutes=1)
+
+
+def test_provider_source_preserves_valid_metadata_when_another_record_is_malformed():
+    source = _source((_metadata("cred-expired", expires_at=NOW - timedelta(minutes=1)), object()))
+    items, unavailable = source.collect_with_status(now=NOW)
+    assert [item.source_ref for item in items] == ["credential:cred-expired"]
+    assert unavailable == ("providers",)

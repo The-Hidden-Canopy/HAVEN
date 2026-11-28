@@ -202,3 +202,21 @@ def test_empty_membership_never_falls_back_to_all_scopes(tmp_path):
 
     assert bundle.slices == ()
     assert set(bundle.unavailable_domains) == {"projects", "tasks", "resources", "claims"}
+
+
+def test_search_hit_record_is_rechecked_against_current_scope_and_staleness(tmp_path):
+    # A prior search projection need not match the record that exists at read
+    # time. Retrieval cannot grant scope authority or silently admit stale state.
+    from types import SimpleNamespace
+    class EarlierSearch:
+        def search(self, query):
+            return [
+                SimpleNamespace(resource_id=key, score=1.0, reason="earlier projection")
+                for key in ("file:visible", "file:hidden", "file:stale")
+            ]
+    assembler, resources, *_ = _assembler(tmp_path, search=EarlierSearch())
+    resources.save(_resource("file:visible", "scope:visible", "proposal"))
+    resources.save(_resource("file:hidden", "scope:hidden", "proposal"))
+    resources.save(_resource("file:stale", "scope:visible", "proposal", stale=True))
+    bundle = assembler.assemble(ContextRequest(query="proposal", domain_hints=("resources",)))
+    assert [item.ref for item in bundle.slices] == ["file:visible"]

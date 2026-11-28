@@ -74,7 +74,22 @@ def _service(sources, tmp_path, *, clock=lambda: NOW):
 def test_no_signals_no_fabricated_items(tmp_path):
     service = _service([_FakeSource([])], tmp_path)
     result = service.list_open()
-    assert result == {"ok": True, "count": 0, "items": [], "generated_at": NOW.isoformat()}
+    assert result == {
+        "ok": True, "count": 0, "items": [], "generated_at": NOW.isoformat(),
+        "complete": True, "unavailable_sources": [],
+    }
+
+
+def test_source_failure_preserves_other_items_and_reports_incomplete(tmp_path):
+    class _BrokenSource:
+        def collect(self, *, now, visible_scope_ids):
+            raise RuntimeError("private provider details")
+
+    result = _service([_FakeSource([_item("observed")]), _BrokenSource()], tmp_path).list_open()
+    assert [item["source_ref"] for item in result["items"]] == ["observed"]
+    assert result["complete"] is False
+    assert result["unavailable_sources"] == ["other"]
+    assert "private provider details" not in str(result)
 
 
 def test_deduplicates_by_source_ref_across_adapters():

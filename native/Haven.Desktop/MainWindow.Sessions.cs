@@ -7,6 +7,25 @@ namespace Haven.Desktop;
 
 public sealed partial class MainWindow
 {
+    private HavenCoreClient? _coreSessionClient;
+    private FrameworkElement? _coreSessionPanel;
+
+    private void EnsureCoreSessionControls()
+    {
+        if (_client is null) return;
+        if (_coreSessionPanel is not null && ReferenceEquals(_coreSessionClient, _client))
+            return;
+        if (_coreSessionPanel is not null)
+            MemoryPanel.Children.Remove(_coreSessionPanel);
+        _coreSessionClient = _client;
+        _coreSessionPanel = new Border
+        {
+            Style = (Style)Application.Current.Resources["HavenCardStyle"],
+            Child = SessionControls(),
+        };
+        MemoryPanel.Children.Insert(1, _coreSessionPanel);
+    }
+
     private FrameworkElement SessionControls()
     {
         var panel = new StackPanel { Spacing = 8 };

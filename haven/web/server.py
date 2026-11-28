@@ -1291,10 +1291,38 @@ class HavenWebServer(ThreadingHTTPServer):
                             "observed_at": item.observed_at.isoformat() if item.observed_at else None,
                             "confidence": item.confidence,
                             "ranking_reason": item.ranking_reason,
+                            "claim_state": item.claim_state,
                         }
                         for item in bundle.slices
                     ],
                 }
+            }
+
+        def _context_answer(params: dict) -> dict:
+            """Local evidence review: no model, action or authority path."""
+            if set(params) != {"query"}:
+                raise ValueError("only an evidence query is accepted")
+            query = params["query"]
+            if not isinstance(query, str) or not query.strip() or len(query) > 2000:
+                raise ValueError("a bounded non-empty evidence query is required")
+            result = _context_preview(
+                {"query": query.strip(), "max_items": 8, "max_excerpt_chars": 240,
+                 "max_context_chars": 4000, "include_stale": False}
+            )
+            bundle = result["bundle"]
+            count = len(bundle["slices"])
+            summary = (
+                f"Found {count} matching local record{'s' if count != 1 else ''}."
+                if count else "No matching visible local records. This does not prove none exist."
+            )
+            if bundle["truncated"]:
+                summary += " More records may match; refine the query."
+            if bundle["unavailable_domains"]:
+                summary += " Some sources were unavailable."
+            return {
+                "mode": "local_evidence",
+                "summary": summary + " Review the cited records; no action was taken.",
+                "bundle": bundle,
             }
 
         def _goals_principal() -> Principal:
@@ -2598,6 +2626,8 @@ class HavenWebServer(ThreadingHTTPServer):
                     if not isinstance(value, dict):
                         raise TypeError("provider returned a non-object result")
                     regions[name] = attach_attention_cards(name, value)
+                    if value.get("ok") is False or value.get("available") is False or value.get("complete") is False:
+                        errors.append({"region": name, "message": "Temporarily unavailable or incomplete"})
                 except Exception:
                     regions[name] = {"ok": False, "available": False, "attention_cards": []}
                     errors.append({"region": name, "message": "Temporarily unavailable"})
@@ -2613,12 +2643,20 @@ class HavenWebServer(ThreadingHTTPServer):
                 ),
             )
             read_region("files", lambda: _computer_files({}))
-            read_region("activity", lambda: _computer_activity({}))
+
+            def read_activity() -> dict:
+                value = _computer_activity({})
+                observation = value.get("observation")
+                if not isinstance(observation, dict) or observation.get("enabled") is not True:
+                    return {**value, "complete": False}
+                return {**value, "complete": True}
+
+            read_region("activity", read_activity)
 
             try:
                 pending = self.director.state().get("pending", [])
                 if not isinstance(pending, list):
-                    pending = []
+                    raise TypeError("invalid pending confirmation result")
                 regions["pending"] = {"ok": True, "count": len(pending), "attention_cards": []}
             except Exception:
                 regions["pending"] = {"ok": False, "available": False, "attention_cards": []}
@@ -3022,6 +3060,7 @@ class HavenWebServer(ThreadingHTTPServer):
                 "marketplace.refresh": lambda _params: marketplace_refresh_payload(self.marketplace),
                 "search.query": _search,
                 "context.preview": _context_preview,
+                "context.answer": _context_answer,
                 "goals.list": _goals_list,
                 "goals.get": _goals_get,
                 "goals.create": _goals_create,

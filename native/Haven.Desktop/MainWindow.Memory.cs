@@ -35,6 +35,7 @@ public sealed partial class MainWindow
         }
         try
         {
+            EnsureCoreSessionControls();
             await RenderDecisionRegisterAsync();
             var result = await _client.GetKnowledgeClaimsAsync();
             MemoryClaims.Items.Clear();

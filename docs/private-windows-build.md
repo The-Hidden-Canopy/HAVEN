@@ -11,8 +11,10 @@ model weights, kernels, or a private Hub runtime.
 From the repository root on Windows:
 
 ```powershell
-.\scripts\build_private_windows.ps1 -Force
+.\scripts\build_private_windows.ps1 -SourceCommit <reviewed-full-commit-sha> -Force
 ```
+
+Review and reconcile the checked-out commit first. SourceCommit must equal HEAD; changed or untracked application inputs fail before replacing any bundle. The builder extracts only the tracked commit into a fresh source stage, compiles from that snapshot, and records the commit in the shipped manifest. Use `-SourceCheckOnly` with the reviewed SHA for a no-build preflight.
 
 The output is `dist\HAVEN-private-win-x64`. The script requires the .NET 8
 SDK and Python 3.11 or later. It does not run `pip`, copy `site-packages`, or
@@ -20,7 +22,7 @@ read the HAVEN data directory. If Python is installed in a controlled private
 runtime, pass its base directory explicitly:
 
 ```powershell
-.\scripts\build_private_windows.ps1 -PythonHome D:\Path\To\Python -Force
+.\scripts\build_private_windows.ps1 -SourceCommit <reviewed-full-commit-sha> -PythonHome D:\Path\To\Python -Force
 ```
 
 Only `python.exe`, `pythonw.exe`, the standard-library `Lib`, and the standard

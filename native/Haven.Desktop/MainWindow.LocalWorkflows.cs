@@ -73,6 +73,41 @@ public sealed partial class MainWindow
                 card.Children.Add(WorkflowText(GetString(current, "problem") ?? "Decision"));
                 card.Children.Add(WorkflowText($"{GetString(current, "status")} · {revisions.Count} retained revisions"));
                 card.Children.Add(WorkflowText(GetString(current, "rationale") ?? ""));
+                var decisionRef = GetString(record, "decision_id");
+                var contextText = WorkflowText("");
+                if (!string.IsNullOrWhiteSpace(decisionRef))
+                {
+                    card.Children.Add(WorkflowButton("Inspect decision evidence", async () =>
+                    {
+                        contextText.Text = "";
+                        if (_client is null) return;
+                        var client = _client;
+                        var result = await client.LocalWorkflowAsync("decisions.context", new { decision_id = decisionRef, limit = 1 });
+                        if (!ReferenceEquals(client, _client)) return;
+                        WorkflowSuccess(result);
+                        if (!result.TryGetProperty("context", out var context) ||
+                            context.ValueKind != JsonValueKind.Object)
+                        {
+                            contextText.Text = "No reviewable decision context returned.";
+                            return;
+                        }
+                        var records = Enumerate(context, "decisions").ToList();
+                        if (records.Count == 0)
+                        {
+                            contextText.Text = "No accepted decision evidence is currently visible.";
+                            return;
+                        }
+                        var evidence = records[0];
+                        var sources = evidence.TryGetProperty("source_revisions", out var revisionsValue)
+                            ? revisionsValue.GetRawText() : "unavailable";
+                        contextText.Text =
+                            $"Direction: {GetString(evidence, "direction") ?? "unavailable"}\n"
+                            + $"Rationale: {GetString(evidence, "rationale") ?? "unavailable"}\n"
+                            + $"Revision: {GetInt(evidence, "revision")}\n"
+                            + $"Source revisions: {sources}";
+                    }));
+                    card.Children.Add(contextText);
+                }
                 if (GetString(current, "status") == "proposed")
                 {
                     foreach (var option in current.GetProperty("options").EnumerateArray())
@@ -117,6 +152,8 @@ public sealed partial class MainWindow
                 ? GetString(state, "version") : "not installed";
             card.Children.Add(WorkflowText($"Current: {currentVersion}; staged: {GetString(state, "pending_version") ?? "none"}"));
             var output = WorkflowText("");
+            if (IsReviewedArtifactFeature(id))
+                card.Children.Add(WorkflowText("Inspect a selected local artifact. This does not connect to, train, launch or execute the product."));
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
             foreach (var action in id is "haven.ghost-teacher" or "traceglass"
                 ? new[] { "stage", "install", "enable", "disable", "update", "rollback", "uninstall" }
@@ -125,7 +162,22 @@ public sealed partial class MainWindow
                 var selectedAction = action;
                 actions.Children.Add(WorkflowButton(action == "run" ? "Inspect" : Sentence(action), async () =>
                 {
-                    var result = await _client.LocalWorkflowAsync("features.action", new { action = selectedAction, feature_id = id, version, command = "inspect", parameters = new { } });
+                    var client = _client;
+                    if (client is null) return;
+                    object parameters = new { };
+                    if (selectedAction == "run" && IsReviewedArtifactFeature(id))
+                    {
+                        output.Text = "";
+                        var selected = await PickReviewedArtifactAsync(id!);
+                        if (selected.Parameters is null)
+                        {
+                            output.Text = selected.Message ?? "No artifact selected.";
+                            return;
+                        }
+                        parameters = selected.Parameters;
+                    }
+                    if (!ReferenceEquals(client, _client)) return;
+                    var result = await client.LocalWorkflowAsync("features.action", new { action = selectedAction, feature_id = id, version, command = "inspect", parameters });
                     WorkflowSuccess(result);
                     if (selectedAction == "run") output.Text = $"Inspector {GetString(result, "version")}\n" + JsonSerializer.Serialize(result.GetProperty("result"), new JsonSerializerOptions { WriteIndented = true });
                     else await RenderExtensionsAsync();
@@ -137,7 +189,6 @@ public sealed partial class MainWindow
             section.Children.Add(WrapCard(card));
         }
         AddPrivatePluginCards(section);
-        section.Children.Add(SessionControls());
         ExtensionsHost.Children.Add(section);
     }
 

@@ -1,0 +1,72 @@
+{
+  "branches": [
+    {
+      "authoritative": false,
+      "base_revision": 4,
+      "changed_constraint_ids": [],
+      "changed_entity_ids": [],
+      "description": "PRIVATE-BRANCH-DESC",
+      "elimination_reason": null,
+      "fitness": {
+        "constraint_satisfaction": 1.0,
+        "cost": 0.4,
+        "evidence_class": "synthetic",
+        "expected_outcome": null,
+        "feasibility": 0.75,
+        "known_score": 0.63,
+        "novelty": 0.0,
+        "preference_fit": null,
+        "reversibility": 1.0,
+        "risk": null,
+        "time": null
+      },
+      "hard_constraints_preserved": true,
+      "id": "PRIVATE-BRANCH",
+      "kind": "change_timing",
+      "lineage": [],
+      "parent_thread_id": "PRIVATE-THREAD",
+      "removed_assumption_ids": [],
+      "status": "survives"
+    }
+  ],
+  "projection": {
+    "assumptions": [],
+    "authoritative": false,
+    "candidate_ids": [],
+    "constraint_graph": {
+      "nodes": [],
+      "relations": []
+    },
+    "decisions": [],
+    "hard_constraints": [],
+    "lesson_refs": [],
+    "lineage": {
+      "parent_thread_id": null,
+      "root_thread_id": "PRIVATE-THREAD"
+    },
+    "mutation_ids": [],
+    "objective": "PRIVATE-OBJECTIVE",
+    "org_id": "PRIVATE-ORG",
+    "outcome_refs": [],
+    "rejected_paths": [],
+    "revision": 4,
+    "soft_constraints": [],
+    "thread_id": "PRIVATE-THREAD",
+    "unknowns": [
+      {
+        "id": "u1",
+        "impact_score": null,
+        "question": "PRIVATE-QUESTION",
+        "source": "objective_frontier",
+        "status": "open"
+      },
+      {
+        "id": "u2",
+        "impact_score": null,
+        "question": "resolved",
+        "source": "objective_frontier",
+        "status": "resolved"
+      }
+    ]
+  }
+}
