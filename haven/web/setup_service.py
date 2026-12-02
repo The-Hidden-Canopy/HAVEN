@@ -690,7 +690,13 @@ class SetupService:
 
     def status(self) -> dict:
         config = self._config
-        resolved = Path(config.data_dir) if config.data_dir is not None else default_data_dir()
+        # The store follows the actual installation, including host overrides
+        # and successful moves. A persisted preference alone is not its location.
+        resolved = self._store.path.parent.resolve()
+        if (config.data_dir is not None and Path(config.data_dir).expanduser().resolve() == resolved) or resolved != default_data_dir().resolve():
+            source = "chosen"
+        else:
+            source = "default"
         provider = {
             # Home Assistant's own dedicated field, never
             # `provider_kind` -- that field no longer means "the"
@@ -712,7 +718,7 @@ class SetupService:
             "setup": {
                 "completed": config.completed,
                 "data_dir": {
-                    "source": "chosen" if config.data_dir is not None else "default",
+                    "source": source,
                     "resolved": str(resolved),
                 },
                 "provider": provider,

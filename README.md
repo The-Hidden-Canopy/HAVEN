@@ -30,6 +30,10 @@ bundle.
 The [Marketplace guide](docs/marketplace.md) explains the separate,
 discovery-first product catalog and why it does not install or grant authority.
 
+The [local artifact inspectors](docs/reviewed-artifacts.md) let an owner review
+selected records from BUNDLE, BuildThread, STRATA, Creator, Neural Foundry,
+NeuroWeave, Ask IDA and Crew alongside related HAVEN workflows.
+
 The [public/private boundary](docs/public-private-boundary.md) is a release
 gate: household data, credentials, raw receipts, paths, and machine identity
 remain local unless you explicitly approve a named, redacted export and its

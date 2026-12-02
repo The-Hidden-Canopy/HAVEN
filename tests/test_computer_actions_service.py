@@ -5,9 +5,11 @@ unreachable from anywhere in the running application."""
 from __future__ import annotations
 
 from dataclasses import replace
+import os
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+import pytest
 
 from haven.actions import ActionLedgerStore
 from haven.core.domain import DecisionStatus
@@ -207,6 +209,100 @@ def test_a_risky_action_requires_confirmation_before_it_touches_anything():
         assert len(entries) == 1
         assert entries[0].status == DecisionStatus.CONFIRMATION_REQUIRED
         assert entries[0].success is None
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows filesystem case handling")
+def test_case_variant_of_same_resource_still_requires_confirmation(tmp_path):
+    allowed = tmp_path / "Documents"
+    allowed.mkdir()
+    source = allowed / "SyntheticNote.txt"
+    source.write_text("synthetic")
+    variant = str(source).swapcase()
+    assert os.path.samefile(source, variant)
+    data = tmp_path / "data"
+    data.mkdir()
+    setup, actions, resources, ledger, director = _harness(data)
+    setup.add_computer_provider_root(path=str(allowed))
+    setup.set_computer_provider_enabled(enabled=True, read_only=False)
+    setup.scan_computer_provider()
+    resource = next(row for row in resources.list_all() if row.title == source.name)
+    destination = allowed / "moved.txt"
+    result = actions.request_action(
+        action="filesystem.move", resource_id=resource.resource_id,
+        parameters={"source": variant, "destination": str(destination)},
+        justification="synthetic test request",
+    )
+    assert result["ok"] is True and result["status"] == "confirmation_required"
+    assert source.exists() and not destination.exists()
+    entries = ledger.list_by_household(director.household_id)
+    assert len(entries) == 1 and entries[0].status == DecisionStatus.CONFIRMATION_REQUIRED
+    assert entries[0].success is None
+    confirmed = actions.confirm_action(request_id=result["request_id"])
+    assert confirmed["ok"] is True and confirmed["success"] is True
+    assert not source.exists() and destination.exists()
+    assert resources.get(resource.resource_id).stale is True
+    entries = ledger.list_by_household(director.household_id)
+    assert len(entries) == 2 and any(entry.success is True for entry in entries)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows filesystem case handling")
+def test_case_variant_without_identity_evidence_fails_closed(tmp_path, monkeypatch):
+    from haven.web.computer_actions import _same_resource_path
+    source = tmp_path / "SyntheticNote.txt"
+    source.write_text("synthetic")
+    variant = str(source).swapcase()
+    monkeypatch.setattr(os.path, "samefile", lambda *_: False)
+    assert not _same_resource_path(variant, str(source))
+    monkeypatch.setattr(os.path, "samefile", lambda *_: (_ for _ in ()).throw(OSError("unavailable")))
+    assert not _same_resource_path(variant, str(source))
+
+
+@pytest.mark.parametrize("change", ["identity", "stale"])
+def test_confirmation_rechecks_resource_identity_and_records_denial(tmp_path, monkeypatch, change):
+    from haven.web import computer_actions
+    allowed = tmp_path / "Documents"
+    allowed.mkdir()
+    source = allowed / "SyntheticNote.txt"
+    source.write_text("synthetic")
+    data = tmp_path / "data"
+    data.mkdir()
+    setup, actions, resources, ledger, director = _harness(data)
+    setup.add_computer_provider_root(path=str(allowed))
+    setup.set_computer_provider_enabled(enabled=True, read_only=False)
+    setup.scan_computer_provider()
+    resource = next(row for row in resources.list_all() if row.title == source.name)
+    destination = allowed / "moved.txt"
+    variant = str(source).swapcase() if os.name == "nt" else str(source)
+    pending = actions.request_action(
+        action="filesystem.move", resource_id=resource.resource_id,
+        parameters={"source": variant, "destination": str(destination)},
+        justification="synthetic test request",
+    )
+    assert pending["status"] == "confirmation_required"
+    if change == "identity":
+        monkeypatch.setattr(computer_actions, "_same_resource_path", lambda *_: False)
+    else:
+        resources.mark_stale(resource.resource_id)
+    result = actions.confirm_action(request_id=pending["request_id"])
+    assert result["ok"] is False
+    assert ("does not match" if change == "identity" else "no longer current") in result["error"]
+    assert source.exists() and not destination.exists()
+    entries = ledger.list_by_household(director.household_id)
+    assert len(entries) == 2
+    assert {entry.status for entry in entries} == {DecisionStatus.CONFIRMATION_REQUIRED, DecisionStatus.DENY}
+    assert all(entry.success is None for entry in entries)
+    assert not actions.confirm_action(request_id=pending["request_id"])["ok"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows filesystem case handling")
+def test_different_case_sensitive_entries_are_not_equated_even_if_linked(tmp_path, monkeypatch):
+    from haven.web.computer_actions import _same_resource_path
+    original = str(tmp_path / "Name.txt")
+    variant = original.swapcase()
+    monkeypatch.setattr(os.path, "samefile", lambda *_: True)
+    # Simulate distinct directory-entry names, including hard links to one file.
+    monkeypatch.setattr(Path, "resolve", lambda self, strict=False: self)
+    assert not _same_resource_path(variant, original)
 
 
 def test_confirming_a_pending_action_executes_it_and_verifies_the_consequence():

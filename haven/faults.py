@@ -80,6 +80,8 @@ _register("IPC.PUSH_ONLY", "ipc", "The event channel accepts no application requ
 _register("MODELS.BACKEND_UNAVAILABLE", "models", "The selected model backend is unavailable.", "Select a supported installed backend and review model health.")
 _register("MODELS.ROLE_MISMATCH", "models", "The selected model cannot serve that role.", "Choose a model compatible with the requested role.")
 _register("MODELS.DOWNLOAD_FAILED", "models", "The model download did not complete.", "Inspect the model job and verified artifact before retrying.")
+_register("MODELS.DOWNLOAD_IN_PROGRESS", "models", "A download for this model is already in progress.", "Wait for the current job before trying again.")
+_register("MODELS.CLEANUP_FAILED", "models", "Temporary model download files could not be removed.", "Review the installed model and local storage before retrying.")
 _register("PLUGINS.VERIFICATION_FAILED", "plugins", "Extension catalog metadata did not pass verification.", "Review current trust and static metadata; do not execute the package.")
 _register("BACKUP.VALIDATION_FAILED", "backup", "The backup or restore input did not pass validation.", "Keep the original installation unchanged and select a verified backup.")
 _register("EXPORT.REDACTION_FAILED", "export", "A shareable diagnostic projection could not be produced.", "Keep the original evidence private and inspect the export contract.")
@@ -88,6 +90,10 @@ _register("NETWORK.TIMEOUT", "network", "The network operation timed out.", "Rev
 _register("UNKNOWN.UNEXPECTED", "core", "An unexpected failure interrupted the operation.", "Inspect the private diagnostic record using the correlation ID; the cause is not established.")
 
 ALIASES = {
+    "model_download_in_progress": "MODELS.DOWNLOAD_IN_PROGRESS",
+    "model_installed_cleanup_failed": "MODELS.CLEANUP_FAILED",
+    "model_cancelled_cleanup_failed": "MODELS.CLEANUP_FAILED",
+    "model_staging_cleanup_failed": "MODELS.CLEANUP_FAILED",
     "latch_unreachable": "PLUGINS.UNAVAILABLE", "latch_http_error": "PLUGINS.UNAVAILABLE",
     "latch_invalid_response": "IPC.INVALID_REQUEST",
     "storage_unavailable": "STORAGE.IO_FAILED",
@@ -282,7 +288,7 @@ SAFE_MESSAGES = frozenset(ALIASES) | frozenset(("'enabled' must be a boolean",
 
 # Existing service exception codes, frozen as a versioned compatibility set.
 CODE_NAMES = frozenset(('action_invalid', 'activation_failed', 'artifact_invalid', 'busy', 'cancelled', 'clock_invalid', 'dependency_in_use', 'dependency_missing', 'digest_mismatch', 'disabled', 'download_required', 'expired', 'fixture_catalog_invalid', 'forbidden', 'hb_context_create', 'hb_gatt_read', 'interrupted', 'invalid_payload', 'not_configured', 'not_enabled', 'not_installed', 'not_staged', 'operation_invalid', 'platform', 'platform_mismatch', 'registry_invalid', 'release_invalid', 'release_not_approved', 'release_revoked', 'removal_pending', 'replay', 'request_invalid', 'response_too_large', 'rollback_unavailable', 'schema_invalid', 'scope_denied', 'service_unavailable', 'signature_invalid', 'signature_missing', 'signature_untrusted', 'stale_handle', 'state_invalid', 'timeout', 'unknown_command', 'unreachable', 'unsafe_path', 'untrusted_release', 'update_required', 'verification_unavailable', 'version_mismatch'))
-SAFE_MESSAGES = SAFE_MESSAGES | {"not_licensed"} | CODE_NAMES | frozenset(('external.authentication_failed', 'external.binding_expired', 'external.connection_disabled', 'external.connection_unknown', 'external.cross_household', 'external.not_authorized', 'external.pending_consumed', 'external.pending_expired', 'external.pending_principal_mismatch', 'external.pending_unknown', 'external.principal_unavailable', 'external.rate_limited', 'external.scope_missing', 'external.subject_unbound'))
+SAFE_MESSAGES = SAFE_MESSAGES | {"not_licensed"} | CODE_NAMES | frozenset(('external.authentication_failed', 'external.binding_expired', 'external.connection_disabled', 'external.connection_unknown', 'external.cross_household', 'external.not_authorized', 'external.pending_consumed', 'external.pending_expired', 'external.pending_principal_mismatch', 'external.pending_unknown', 'external.principal_unavailable', 'external.rate_limited', 'external.scope_missing', 'external.subject_unbound', 'session_provider_unavailable', 'access_denied', 'invalid_or_unsupported', 'not_executed', 'stale_approval'))
 SOURCE_CODES = {'integrations': ('hb_context_create', 'hb_gatt_read', 'timeout'),
  'marketplace': ('artifact_invalid',
                  'busy',
@@ -350,6 +356,8 @@ for _subsystem, _names in SOURCE_CODES.items():
 
 # Prefix recognizers return only fixed public labels, never the supplied suffix.
 PUBLIC_PREFIXES = (
+    ("model installed but staging cleanup failed:", "model_installed_cleanup_failed"),
+    ("model download cancelled but staging cleanup failed:", "model_cancelled_cleanup_failed"),
     ("the events pipe is push-only", "the events pipe is push-only"),
     ("unknown external provider", "unknown external provider"),
     ("email provider is not configured", "email is not configured"),

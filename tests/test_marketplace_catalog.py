@@ -83,6 +83,34 @@ def test_signed_catalog_is_verified_and_preserves_product_states(keypair):
     assert snapshot.items[1].release_state.value == "coming_soon"
 
 
+def test_pricing_is_explicit_signed_and_round_trips(keypair):
+    private_key, public_b64 = keypair
+    payload = _base_catalog()
+    payload["items"][0]["pricing"] = "free"
+    signed = _sign(payload, private_key)
+    snapshot = catalog_client.parse_and_verify_catalog(
+        signed, trusted_keys={"marketplace-test-key": public_b64}, now=NOW,
+    )
+    assert snapshot.items[0].to_dict()["pricing"] == "free"
+    assert marketplace_item_row(snapshot.items[0])["pricing"] == "free"
+    assert marketplace_item_row(snapshot.items[1])["pricing"] is None
+    signed["items"][0]["pricing"] = "paid"
+    with pytest.raises(catalog_client.CatalogFetchError) as exc:
+        catalog_client.parse_and_verify_catalog(
+            signed, trusted_keys={"marketplace-test-key": public_b64}, now=NOW,
+        )
+    assert exc.value.code == "signature_invalid"
+
+
+@pytest.mark.parametrize("invalid", [True, 0, "0", "unknown", {}, []])
+def test_invalid_pricing_does_not_become_free(invalid):
+    payload = _base_catalog()
+    payload["items"][0]["pricing"] = invalid
+    with pytest.raises(catalog_client.CatalogFetchError) as exc:
+        catalog_client.parse_and_verify_catalog(payload, now=NOW, require_signature=False)
+    assert exc.value.code == "schema_invalid"
+
+
 def test_remote_catalog_requires_a_signature():
     with pytest.raises(catalog_client.CatalogFetchError) as exc:
         catalog_client.parse_and_verify_catalog(_base_catalog(), now=NOW)

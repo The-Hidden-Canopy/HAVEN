@@ -132,7 +132,7 @@ def test_status_runner_missing_is_unavailable_not_raised() -> None:
 
 def test_install_command_pins_non_default_data_dir() -> None:
     runner = FakeRunner(_Completed(0))
-    data_dir = Path("E:/HiddenCanopy/custom-data")
+    data_dir = Path("E:/example-haven/custom-data")
     manager = ServiceManager(data_dir=data_dir, port_getter=lambda: 8123, runner=runner)
     result = manager.install()
     assert result == {"ok": True, "detail": "HAVEN will start at logon on port 8123"}

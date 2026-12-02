@@ -12,6 +12,7 @@ public sealed partial class MainWindow
 {
     // -- tasks -------------------------------------------------------------------
     private StackPanel? _goalReviewPanel;
+    private bool _taskFastAddPending;
 
     private void EnsureGoalReviewPanel()
     {
@@ -94,13 +95,15 @@ public sealed partial class MainWindow
             EnsureGoalReviewPanel();
             var result = await _client.GetTasksAsync(_taskView);
             TasksErrorText.Text = "";
-            TasksStatusText.Text = "";
             RenderTasks(result.GetProperty("tasks"));
         }
         catch (Exception ex)
         {
-            TasksStatusText.Text = "";
             TasksErrorText.Text = $"Could not load tasks: {NativeFaults.Message(ex)} Use Refresh to retry.";
+        }
+        finally
+        {
+            if (TasksStatusText.Text is "Loading…" or "Refreshing…") TasksStatusText.Text = "";
         }
     }
 
@@ -320,13 +323,24 @@ public sealed partial class MainWindow
 
     private async Task FastAddTaskAsync()
     {
-        if (_client is null || string.IsNullOrWhiteSpace(TaskFastAddBox.Text))
+        if (_client is null || _taskFastAddPending || string.IsNullOrWhiteSpace(TaskFastAddBox.Text))
         {
             return;
         }
-        var title = TaskFastAddBox.Text.Trim();
-        await RunProjectsMutationAsync(() => _client.CreateTaskAsync(title));
-        TaskFastAddBox.Text = "";
+        var input = TaskFastAddBox.Text;
+        var client = _client;
+        _taskFastAddPending = true;
+        try
+        {
+            await TaskQuickAdd.SubmitAsync(input,
+                title => RunProjectsMutationAsync(() => client.CreateTaskAsync(title)),
+                () => TaskFastAddBox.Text, () => TaskFastAddBox.Text = "",
+                status => TasksStatusText.Text = status);
+        }
+        finally
+        {
+            _taskFastAddPending = false;
+        }
     }
 
     private async Task EditTaskDialogAsync(JsonElement task, string? presetProjectId)

@@ -829,7 +829,10 @@ class HavenWebServer(ThreadingHTTPServer):
         if state == "failed" and job.error and hasattr(self, "faults"):
             seen = getattr(self, "_reported_model_jobs", set())
             if job.job_id not in seen:
-                self.faults.record(describe("download_failed", "models.download", correlation_id=job.error_correlation_id), job.error)
+                reason = ("model_staging_cleanup_failed" if getattr(job, "cleanup_error", None)
+                          else "model_download_in_progress" if job.error == "model_download_in_progress"
+                          else "download_failed")
+                self.faults.record(describe(reason, "models.download", correlation_id=job.error_correlation_id), job.error)
                 self._reported_model_jobs = (seen | {job.job_id}) if len(seen) < 128 else {job.job_id}
         self._emit_event("model.job.progress", job_id=job.job_id, state=state)
 
@@ -2654,7 +2657,7 @@ class HavenWebServer(ThreadingHTTPServer):
             read_region("activity", read_activity)
 
             try:
-                pending = self.director.state().get("pending", [])
+                pending = self.director.state().get("pending")
                 if not isinstance(pending, list):
                     raise TypeError("invalid pending confirmation result")
                 regions["pending"] = {"ok": True, "count": len(pending), "attention_cards": []}
@@ -3014,6 +3017,8 @@ class HavenWebServer(ThreadingHTTPServer):
                     "transport": "windows_named_pipe",
                 },
                 "state.get": lambda _params: self.director.state(),
+                "voice.status": lambda _params: {"ok": True, "enabled": self.director.voice_enabled,
+                                                   "state": self.director.voice.state},
                 "setup.status": lambda _params: self.setup.status(),
                 "setup.data_dir": _setup_data_dir,
                 "setup.provider.connect": _setup_provider_connect,

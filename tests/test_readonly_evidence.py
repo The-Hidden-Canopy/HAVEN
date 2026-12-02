@@ -125,7 +125,13 @@ def test_native_control_selects_readonly_route_without_replacing_regular_ask():
 def test_native_main_window_is_well_formed_xml():
     # XAML compilation is a separate gate. This catches duplicate namespace
     # declarations even on hosts without WinUI developer tooling.
+    import os
     import xml.etree.ElementTree as ET
     native = Path(__file__).resolve().parents[1] / "native/Haven.Desktop"
-    for view in native.rglob("*.xaml"):
+    views = []
+    for directory, children, files in os.walk(native):
+        children[:] = [name for name in children if name not in {"bin", "obj"} and not name.startswith("bin-")]
+        views.extend(Path(directory) / name for name in files if name.lower().endswith(".xaml"))
+    assert views
+    for view in views:
         ET.fromstring(view.read_bytes())

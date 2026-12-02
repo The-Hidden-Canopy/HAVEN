@@ -60,6 +60,9 @@ public sealed class HavenCoreClient : IAsyncDisposable
     public Task<JsonElement> GetStateAsync(CancellationToken cancellationToken = default) =>
         RequestResultAsync("state.get", new { }, cancellationToken);
 
+    public Task<JsonElement> GetVoiceStatusAsync(CancellationToken cancellationToken = default) =>
+        RequestResultAsync("voice.status", new { }, cancellationToken);
+
     public Task<JsonElement> SearchAsync(
         string text,
         IEnumerable<string>? resourceTypes = null,

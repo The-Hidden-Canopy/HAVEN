@@ -163,7 +163,7 @@ def test_focus_prefers_overdue_over_active_project(server, tmp_path) -> None:
 
 def test_focus_is_none_with_no_signals(server) -> None:
     focus = _dispatch(server, "today.snapshot", {})["result"]["snapshot"]["regions"]["focus"]
-    assert focus == {"ok": True, "item": None}
+    assert focus == {"ok": True, "item": None, "complete": False, "unavailable_sources": ["calendar"]}
 
 
 def test_upcoming_is_chronological_and_excludes_the_focus_item(server, tmp_path) -> None:
@@ -221,4 +221,28 @@ def test_snapshot_keeps_other_regions_when_activity_provider_fails(server, monke
     assert snapshot["regions"]["upcoming"]["ok"] is True
     assert snapshot["regions"]["tasks"]["ok"] is True
     assert snapshot["regions"]["activity"]["ok"] is False
-    assert {error["region"] for error in snapshot["errors"]} == {"activity"}
+    assert {error["region"] for error in snapshot["errors"]} == {"attention", "focus", "upcoming", "activity"}
+
+
+def test_calendar_failure_preserves_task_focus_and_marks_snapshot_incomplete(server, tmp_path, monkeypatch) -> None:
+    _seed(server, tmp_path)
+
+    def fail_calendar():
+        raise RuntimeError("private provider details")
+
+    monkeypatch.setattr(server.today._comms, "list_events", fail_calendar)
+    snapshot = _dispatch(server, "today.snapshot", {})["result"]["snapshot"]
+    focus = snapshot["regions"]["focus"]
+    assert focus["item"]["title"] == "Overdue section draft"
+    assert focus["complete"] is False
+    assert focus["unavailable_sources"] == ["calendar"]
+    assert {"attention", "focus", "upcoming"} <= {error["region"] for error in snapshot["errors"]}
+    assert "private provider details" not in str(snapshot)
+
+
+def test_configured_calendar_is_complete_on_happy_path(server, tmp_path) -> None:
+    _seed(server, tmp_path)
+    regions = _dispatch(server, "today.snapshot", {})["result"]["snapshot"]["regions"]
+    assert regions["focus"]["complete"] is True
+    assert regions["upcoming"]["complete"] is True
+    assert any(item["title"] == "Tomorrow review" for item in regions["upcoming"]["items"])

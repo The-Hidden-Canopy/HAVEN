@@ -34,6 +34,7 @@ public sealed partial class MainWindow
 
     private void ShowPage(string tag)
     {
+        EnsureReviewedArtifactShortcuts(tag);
         TodayPanel.Visibility = tag == "today" ? Visibility.Visible : Visibility.Collapsed;
         SearchPanel.Visibility = tag == "search" ? Visibility.Visible : Visibility.Collapsed;
         ProjectsPanel.Visibility = tag == "projects" ? Visibility.Visible : Visibility.Collapsed;
@@ -85,7 +86,9 @@ public sealed partial class MainWindow
                 _ = LoadProjectsAsync();
                 break;
             case "tasks":
-                TasksStatusText.Text = "Loading…";
+                // Domain events also redraw this page; keep acknowledged or
+                // uncertain mutation feedback visible during those refreshes.
+                if (string.IsNullOrEmpty(TasksStatusText.Text)) TasksStatusText.Text = "Loading…";
                 _ = LoadTasksAsync();
                 break;
             case "memory":

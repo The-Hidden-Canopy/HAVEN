@@ -28,8 +28,11 @@ public sealed partial class MainWindow : Window
         // everything else is HAVEN's canvas (mockup 3's seamless chrome).
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(DragStrip);
+        AppWindow.SetIcon(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "haven.ico"));
         ApplyTitleBarColors();
+        StartAppUpdateUi();
         UpdateLogo();
+        StartAwakeIndicator();
         RootGrid().ActualThemeChanged += (_, _) =>
         {
             UpdateLogo();
@@ -46,6 +49,7 @@ public sealed partial class MainWindow : Window
             _ = StopCoreClientAsync();
             _ = (_mcpHost?.StopAsync() ?? Task.CompletedTask);
             _temporalVisualService?.Stop();
+            StopAwakeIndicator();
         };
         SelectHomeTab("rooms");
         SelectModelsTab("local");

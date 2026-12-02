@@ -119,3 +119,29 @@ def test_same_wire_validator_through_real_ipc_and_local_owner(tmp_path):
         server.rebuild_director()
         assert not retained.call({'tool':'haven.session.sessions','request_id':'closed','arguments':{'version':CONTRACT}})['ok']
     finally: server.server_close()
+
+
+def test_ipc_keeps_bounded_session_refusal_and_recovers_after_grant(tmp_path):
+    server,_=make_server(0,data_dir=tmp_path,models_root=tmp_path/'models',session_token='synthetic')
+    try:
+        dispatcher=server.build_ipc_dispatcher()
+        def call(op, **args):
+            p={'tool':'haven.session.'+op,'request_id':'qa-'+op,'arguments':{'version':CONTRACT,**args}}
+            return dispatcher(request_message('ipc-'+op,'sessions.call',p))['result']
+        denied=call('capabilities')
+        assert denied['ok'] is False and denied['code']=='access_denied'
+        b=server.local_workflows.sessions
+        principal=server.identity.current_principal().actor_id
+        b.register_provider('existing',Provider())
+        b.register_session('session',household_id=server.director.household_id,
+                           scope_id=server.identity.personal_scope_id,provider_id='existing')
+        b.grant('session',principal,{READ},expires=2**40)
+        assert call('capabilities')['ok'] is True
+        assert call('sessions')['ok'] is True
+        provider = b.providers.pop('existing')
+        assert call('capabilities')['code']=='session_provider_unavailable'
+        b.register_provider('existing',provider)
+        assert call('capabilities')['ok'] is True
+        b.revoke('session',principal)
+        assert call('capabilities')['code']=='access_denied'
+    finally: server.server_close()

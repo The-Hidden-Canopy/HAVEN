@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -25,6 +27,8 @@ from haven.models import (
     download_files,
 )
 from haven.models.downloader import DownloadCancelledError
+from haven.models.jobs import job_to_dict
+from haven.models.download_lock import ModelDownloadInProgressError
 from haven.models.manifest import SCHEMA_VERSION, ModelManifest
 
 _WEIGHTS = b"job weights bytes " * 2048  # ~36 KiB, many chunks when throttled
@@ -191,6 +195,197 @@ def test_job_lifecycle_transitions_and_registers_model():
         stub.shutdown()
 
 
+@pytest.mark.parametrize("outcome", ["ready", "failed", "cancelled"])
+def test_terminal_job_state_and_callback_wait_for_staging_cleanup(tmp_path, monkeypatch, outcome):
+    from haven.models import jobs as jobs_module
+
+    stub, url, _ = _serve_model("cleanup-order")
+    manager = _manager(str(tmp_path))
+    staging = manager.models_root / ".staging" / "cleanup-order"
+    staging.mkdir(parents=True)
+    cleanup_started = threading.Event()
+    allow_cleanup = threading.Event()
+    cleanup_done = threading.Event()
+    terminal_seen = threading.Event()
+    original_rmtree = jobs_module.shutil.rmtree
+
+    def controlled_cleanup(path, *args, **kwargs):
+        if Path(path) != staging:
+            return original_rmtree(path, *args, **kwargs)
+        cleanup_started.set()
+        try:
+            if not allow_cleanup.wait(10):
+                raise AssertionError("test did not release staging cleanup")
+            return original_rmtree(path, *args, **kwargs)
+        finally:
+            cleanup_done.set()
+
+    monkeypatch.setattr(jobs_module.shutil, "rmtree", controlled_cleanup)
+    if outcome != "ready":
+        def fail_install(*args, **kwargs):
+            if outcome == "cancelled":
+                raise DownloadCancelledError("synthetic cancellation")
+            raise RuntimeError("synthetic install failure")
+
+        monkeypatch.setattr(manager, "_install_resolved", fail_install)
+
+    jobs = DownloadJobManager(manager)
+    observed = []
+
+    def observe(job):
+        if job.state in (JobState.READY, JobState.FAILED, JobState.CANCELLED):
+            observed.append((job.state, staging.exists()))
+            terminal_seen.set()
+
+    jobs.subscribe(observe)
+    try:
+        job_id = jobs.start(url)
+        assert cleanup_started.wait(10)
+        assert staging.exists()
+        assert jobs.status(job_id).state not in (JobState.READY, JobState.FAILED, JobState.CANCELLED)
+        assert not terminal_seen.is_set()
+        allow_cleanup.set()
+        assert cleanup_done.wait(10)
+        assert terminal_seen.wait(10)
+        expected = JobState(outcome)
+        assert jobs.status(job_id).state is expected
+        assert observed == [(expected, False)]
+        if outcome == "ready":
+            assert manager.get("cleanup-order").state is ModelState.READY
+            assert (manager.models_root / "intelligence" / "cleanup-order" / "weights.bin").read_bytes() == _WEIGHTS
+        elif outcome == "failed":
+            assert "synthetic install failure" in jobs.status(job_id).error
+    finally:
+        allow_cleanup.set()
+        if cleanup_started.is_set():
+            assert cleanup_done.wait(10)
+        stub.shutdown()
+
+
+def test_overlapping_same_model_jobs_do_not_share_staging(tmp_path, monkeypatch):
+    stub, url, _ = _serve_model("same-model")
+    first_manager = _manager(str(tmp_path))
+    second_manager = _manager(str(tmp_path))
+    original_install = first_manager._install_resolved
+    entered = threading.Event()
+    release = threading.Event()
+
+    def hold_install(*args, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        return original_install(*args, **kwargs)
+
+    monkeypatch.setattr(first_manager, "_install_resolved", hold_install)
+    first, second = DownloadJobManager(first_manager), DownloadJobManager(second_manager)
+    try:
+        first_id = first.start(url)
+        assert entered.wait(10)
+        second_id = second.start(url)
+        _wait_for(lambda: second.status(second_id).state in (JobState.READY, JobState.FAILED))
+        assert second.status(second_id).state is JobState.FAILED
+        assert job_to_dict(second.status(second_id))["error"] == "model_download_in_progress"
+        with pytest.raises(ModelDownloadInProgressError):
+            second_manager.install_from_url(url)
+        release.set()
+        _wait_for(lambda: first.status(first_id).state in (JobState.READY, JobState.FAILED))
+        assert first.status(first_id).state is JobState.READY
+        assert (first_manager.models_root / "intelligence" / "same-model" / "weights.bin").read_bytes() == _WEIGHTS
+    finally:
+        release.set()
+        stub.shutdown()
+
+
+def test_cancelled_queued_job_cannot_be_resurrected_by_worker(tmp_path, monkeypatch):
+    stub, url, _ = _serve_model("cancel-start-race")
+    manager = _manager(str(tmp_path))
+    jobs = DownloadJobManager(manager)
+    entered, release, finished, installed = (threading.Event() for _ in range(4))
+    original_transition, original_finish = jobs._transition, jobs._finish
+    seen = []
+    jobs.subscribe(lambda job: seen.append(job.state))
+
+    def hold_start(job_id, **changes):
+        if changes.get("state") is JobState.DOWNLOADING:
+            entered.set()
+            assert release.wait(10)
+        return original_transition(job_id, **changes)
+
+    def observe_finish(job_id, state, **kwargs):
+        try:
+            return original_finish(job_id, state, **kwargs)
+        finally:
+            if state in (JobState.READY, JobState.FAILED, JobState.CANCELLED):
+                finished.set()
+
+    def unexpected_install(*args, **kwargs):
+        installed.set()
+        raise AssertionError("cancelled job reached installation")
+
+    monkeypatch.setattr(jobs, "_transition", hold_start)
+    monkeypatch.setattr(jobs, "_finish", observe_finish)
+    monkeypatch.setattr(manager, "_install_resolved", unexpected_install)
+    try:
+        job_id = jobs.start(url)
+        assert entered.wait(10)
+        assert jobs.cancel(job_id)
+        assert jobs.status(job_id).state is JobState.CANCELLED
+        release.set()
+        assert finished.wait(10)
+        assert jobs.status(job_id).state is JobState.CANCELLED
+        assert not installed.is_set()
+        assert JobState.DOWNLOADING not in seen[seen.index(JobState.CANCELLED) + 1:]
+    finally:
+        release.set()
+        stub.shutdown()
+
+
+@pytest.mark.parametrize("outcome", ["ready", "failed", "cancelled"])
+def test_staging_cleanup_failure_is_reported_without_private_path(tmp_path, monkeypatch, outcome):
+    from haven.models import jobs as jobs_module
+
+    stub, url, _ = _serve_model("cleanup-failure")
+    manager = _manager(str(tmp_path))
+    staging = manager.models_root / ".staging" / "cleanup-failure"
+    staging.mkdir(parents=True)
+    original_rmtree = jobs_module.shutil.rmtree
+
+    def fail_cleanup(path, *args, **kwargs):
+        if Path(path) == staging:
+            raise PermissionError("private-location-marker")
+        return original_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(jobs_module.shutil, "rmtree", fail_cleanup)
+    if outcome != "ready":
+        def fail_install(*args, **kwargs):
+            if outcome == "cancelled":
+                raise DownloadCancelledError("synthetic cancellation")
+            raise RuntimeError("synthetic original failure")
+        monkeypatch.setattr(manager, "_install_resolved", fail_install)
+    jobs = DownloadJobManager(manager)
+    try:
+        job_id = jobs.start(url)
+        _wait_for(lambda: jobs.status(job_id).state in (JobState.READY, JobState.FAILED, JobState.CANCELLED))
+        job = jobs.status(job_id)
+        assert job.state is JobState.FAILED
+        assert job_to_dict(job)["cleanup_error"] == "model_staging_cleanup_failed"
+        assert "private-location-marker" not in json.dumps(job_to_dict(job))
+        assert "private-location-marker" in job.error
+        if outcome == "ready":
+            assert manager.get("cleanup-failure").state is ModelState.READY
+            assert job_to_dict(job)["error"] == "model_installed_cleanup_failed"
+            monkeypatch.setattr(jobs_module.shutil, "rmtree", original_rmtree)
+            retry_id = jobs.start(url)
+            _wait_for(lambda: jobs.status(retry_id).state is JobState.FAILED)
+            assert "already installed" in jobs.status(retry_id).error
+            assert manager.get("cleanup-failure").state is ModelState.READY
+        elif outcome == "failed":
+            assert "synthetic original failure" in job.error
+        else:
+            assert "cancel" in job.error.lower()
+    finally:
+        stub.shutdown()
+
+
 def test_progress_reports_byte_totals_from_content_length():
     big = b"0123456789abcdef" * 16384  # 256 KiB: several 64 KiB read windows
     subdir = "/models/job-bytes"
@@ -315,7 +510,10 @@ def test_queue_caps_concurrent_downloads_at_two():
             seen_peak = max(seen_peak, 2)
             assert seen_peak == 2
             # every job ran to completion through the shared manager
-            _wait_for(lambda: all(jobs.status(job_id).state is JobState.READY for job_id in ids))
+            _wait_for(lambda: all(jobs.status(job_id).state in (JobState.READY, JobState.FAILED) for job_id in ids))
+            assert all(jobs.status(job_id).state is JobState.READY for job_id in ids), [
+                (jobs.status(job_id).state, jobs.status(job_id).error) for job_id in ids
+            ]
     finally:
         stub.shutdown()
 
@@ -341,6 +539,59 @@ def test_job_resumes_a_preseeded_part_via_a_range_request():
             assert installed.read_bytes() == _WEIGHTS
             assert not staging.exists()
     finally:
+        stub.shutdown()
+
+
+def test_job_resumes_after_downloader_process_is_interrupted(tmp_path):
+    model_id = "job-interrupted"
+    subdir = f"/models/{model_id}"
+    weights = b"synthetic interruption recovery bytes " * 16384
+    files = {"weights.bin": weights, "config.json": _CONFIG}
+    manifest = _manifest_dict(model_id, files, subdir)
+    served = {f"{subdir}/haven-model.json": json.dumps(manifest).encode("utf-8")}
+    served.update({f"{subdir}/{name}": data for name, data in files.items()})
+    stub = JobStub(served, slow=(f"{subdir}/weights.bin",))
+    root = tmp_path / "models"
+    part = root / ".staging" / model_id / "weights.bin.part"
+    script = (
+        "import sys,time; from haven.models import ModelManager,DownloadJobManager; "
+        "jobs=DownloadJobManager(ModelManager(sys.argv[1])); jobs.start(sys.argv[2]); "
+        "time.sleep(60)"
+    )
+    process = None
+    try:
+        process = subprocess.Popen(
+            [sys.executable, "-c", script, str(root), stub.url(f"{subdir}/haven-model.json")],
+            cwd=Path(__file__).resolve().parents[1],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        _wait_for(lambda: part.is_file() and part.stat().st_size > 0)
+        assert process.poll() is None
+        competing = DownloadJobManager(ModelManager(root))
+        competing_id = competing.start(stub.url(f"{subdir}/haven-model.json"))
+        _wait_for(lambda: competing.status(competing_id).state is JobState.FAILED)
+        assert job_to_dict(competing.status(competing_id))["error"] == "model_download_in_progress"
+        assert part.is_file()
+        process.terminate()
+        process.wait(timeout=10)
+        partial_bytes = part.stat().st_size
+        assert 0 < partial_bytes < len(weights)
+
+        manager = ModelManager(root)
+        jobs = DownloadJobManager(manager)
+        job_id = jobs.start(stub.url(f"{subdir}/haven-model.json"))
+        _wait_for(lambda: jobs.status(job_id).state in (JobState.READY, JobState.FAILED))
+        assert jobs.status(job_id).state is JobState.READY
+        resumed = [entry for entry in stub.requests if entry["range"]]
+        assert any(entry["range"] == f"bytes={partial_bytes}-" and entry["status"] == 206 for entry in resumed)
+        assert (root / "intelligence" / model_id / "weights.bin").read_bytes() == weights
+        assert manager.get(model_id).state is ModelState.READY
+        assert not part.parent.exists()
+    finally:
+        if process is not None and process.poll() is None:
+            process.terminate()
+            process.wait(timeout=10)
         stub.shutdown()
 
 

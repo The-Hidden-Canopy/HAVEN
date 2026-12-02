@@ -23,6 +23,17 @@
         <!-- Title-bar drag region (caption buttons remain system-drawn). -->
         <Grid x:Name="DragStrip" Grid.ColumnSpan="3" Background="Transparent" />
 
+        <!-- App-owned release notice, hidden without a fresh verified local
+             catalog/installed release identity. It only routes to review. -->
+        <Button x:Name="AppUpdatePill" Grid.Row="0" Grid.Column="2"
+                HorizontalAlignment="Right" VerticalAlignment="Center"
+                Margin="0,0,148,0" MinWidth="140" Padding="10,2"
+                Style="{StaticResource HavenQuietButtonStyle}"
+                Content="Update available" Visibility="Collapsed"
+                AutomationProperties.Name="HAVEN update available"
+                Click="OnAppUpdatePillClicked" />
+
+
         <!-- Navigation rail (spec 08): wordmark top, life domains, system
              items, profile row at the bottom. -->
         <Grid Grid.RowSpan="3" RowSpacing="0">
@@ -1162,6 +1173,10 @@
                             HorizontalAlignment="Center">
                     <ProgressRing Width="16" Height="16" IsActive="True" />
                     <TextBlock Text="Thinking…" Style="{StaticResource HavenMetadataTextStyle}" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel x:Name="AwakeVoiceIndicator" Orientation="Horizontal" Spacing="8" Visibility="Collapsed" HorizontalAlignment="Center">
+                    <Image Source="ms-appx:///Assets/haven-mark.png" Width="24" Height="24" />
+                    <TextBlock x:Name="AwakeVoiceText" Style="{StaticResource HavenMetadataTextStyle}" VerticalAlignment="Center" />
                 </StackPanel>
                 <TextBlock x:Name="ComposerStatus" Style="{StaticResource HavenMetadataTextStyle}" HorizontalAlignment="Center" />
             </StackPanel>

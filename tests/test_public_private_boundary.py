@@ -1,6 +1,7 @@
 """The public/private release boundary is a tested documentation contract."""
 
 from pathlib import Path
+import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,3 +58,21 @@ def test_public_source_surfaces_do_not_name_owner_private_artifacts() -> None:
     text = "\n".join(path.read_text(encoding="utf-8") for path in public_surfaces)
     for artifact_name in OWNER_PRIVATE_ARTIFACT_NAMES:
         assert artifact_name not in text
+
+
+def test_local_evidence_and_generated_build_variants_are_ignored() -> None:
+    private_paths = (
+        "docs/qa/evidence/20261202/example.png",
+        "docs/qa/local-observation.md",
+        "docs/screenshots/local.png",
+        "native/Haven.Desktop/bin-qa-final/Haven.Desktop.exe",
+        "native/Haven.Core.Client/bin-qa-final/example.pdb",
+        "tests/native_awake_indicator/bin/Debug/example.exe",
+        "tests/native_awake_indicator/obj/project.assets.json",
+    )
+    for path in private_paths:
+        result = subprocess.run(["git", "check-ignore", "--no-index", "-q", "--", path], cwd=ROOT)
+        assert result.returncode == 0, path
+    for path in ("docs/qa/native-proof-loop.md", "native/Haven.Desktop/Assets/haven.ico"):
+        result = subprocess.run(["git", "check-ignore", "--no-index", "-q", "--", path], cwd=ROOT)
+        assert result.returncode == 1, path

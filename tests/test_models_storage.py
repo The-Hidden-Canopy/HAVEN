@@ -2,6 +2,7 @@
 endpoint installs, and the default root under ~/.haven/models.
 """
 
+import os
 import tempfile
 from pathlib import Path
 
@@ -92,6 +93,34 @@ def test_model_dir_defense_in_depth_rejects_traversal_ids():
         # a normal id still resolves inside the root
         target = storage.model_dir(ModelKind.INTELLIGENCE, "ok-model")
         assert target == Path(tmp) / "models" / "intelligence" / "ok-model"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows extended-length path spelling")
+def test_model_dir_handles_extended_path_spelling_without_accepting_escape(tmp_path, monkeypatch):
+    from haven.models import ModelKind
+    from haven.models import storage as storage_module
+
+    storage = ModelStorage(tmp_path / "models")
+    original_realpath = storage_module.os.path.realpath
+
+    def mixed_realpath(path):
+        resolved = original_realpath(path)
+        if Path(path) != storage.root and not resolved.startswith("\\\\?\\"):
+            return "\\\\?\\" + resolved
+        return resolved
+
+    monkeypatch.setattr(storage_module.os.path, "realpath", mixed_realpath)
+    assert storage.model_dir(ModelKind.INTELLIGENCE, "ok") == storage.root / "intelligence" / "ok"
+    with pytest.raises(StorageError, match="escapes"):
+        storage.model_dir(ModelKind.INTELLIGENCE, "../../outside")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows extended-length path spelling")
+def test_comparison_path_handles_unc_and_refuses_to_rewrite_other_device_names():
+    from haven.models.storage import _comparison_path
+
+    assert _comparison_path(r"\\?\UNC\server\share\model") == r"\\server\share\model"
+    assert _comparison_path(r"\\?\Volume{example}\model") == r"\\?\Volume{example}\model"
 
 
 def test_install_endpoint_writes_manifest_only():

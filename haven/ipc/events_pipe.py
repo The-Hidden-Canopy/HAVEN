@@ -305,10 +305,10 @@ class NamedPipeEventServer(NamedPipeServer):
         )
 
     def _on_event(self, envelope: Mapping[str, Any]) -> None:
-        handle = self._current_handle
-        if handle is None:
-            return
         with self._write_lock:
+            handle = self._current_handle
+            if handle is None or self._stop.is_set():
+                return
             try:
                 _push_message(handle, envelope)
             except (EOFError, OSError, IpcProtocolError):
@@ -318,7 +318,8 @@ class NamedPipeEventServer(NamedPipeServer):
 
     def _serve_client(self, handle: int) -> None:
         authenticated = False
-        self._current_handle = handle
+        with self._write_lock:
+            self._current_handle = handle
         try:
             while not self._stop.is_set():
                 if authenticated:
@@ -388,7 +389,8 @@ class NamedPipeEventServer(NamedPipeServer):
                 except (EOFError, OSError):
                     return
         finally:
-            self._current_handle = None
+            with self._write_lock:
+                self._current_handle = None
 
     @staticmethod
     def _peek(handle: int) -> int:

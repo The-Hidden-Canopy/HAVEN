@@ -60,7 +60,7 @@ def test_initial_status_is_default_then_empty_data_dir_flips_source(monkeypatch)
             assert body["ok"] is True
             setup = body["setup"]
             assert setup["completed"] is False
-            assert setup["data_dir"] == {"source": "default", "resolved": str(default_dir)}
+            assert setup["data_dir"] == {"source": "chosen", "resolved": str((Path(tmp) / "data").resolve())}
             assert setup["provider"] == {"configured": False, "kind": None, "base_url": None}
             assert setup["discovery"] == {"candidates": [], "enrolled": []}
             assert setup["preferences"] == {"voice": False, "intelligence": False}
@@ -72,6 +72,55 @@ def test_initial_status_is_default_then_empty_data_dir_flips_source(monkeypatch)
             assert body["ok"] is True
             assert body["setup"]["data_dir"]["source"] == "chosen"
             assert Path(body["setup"]["data_dir"]["resolved"]) == default_dir
+
+
+@pytest.mark.parametrize("mode", ["default", "argument", "environment"])
+def test_status_reports_active_store_directory(tmp_path, monkeypatch, mode):
+    from haven.desktop.shell import _resolved_data_dir
+    default = tmp_path / "default"
+    argument = tmp_path / "argument"
+    environment = tmp_path / "environment"
+    monkeypatch.delenv("HAVEN_DATA_DIR", raising=False)
+    monkeypatch.setattr("haven.web.server.default_data_dir", lambda: default)
+    monkeypatch.setattr("haven.web.setup_service.default_data_dir", lambda: default)
+    monkeypatch.setattr("haven.desktop.shell.default_data_dir", lambda: default)
+    if mode == "environment":
+        monkeypatch.setenv("HAVEN_DATA_DIR", str(environment))
+    requested = argument if mode != "default" else None
+    expected = {"default": default, "argument": argument, "environment": environment}[mode].resolve()
+    assert _resolved_data_dir(requested) == expected
+    server, _ = make_server(0, data_dir=requested, models_root=tmp_path / "models")
+    try:
+        data = server.setup.status()["setup"]["data_dir"]
+        assert Path(data["resolved"]) == expected == server.setup_store.path.parent.resolve()
+        assert data["source"] == ("default" if mode == "default" else "chosen")
+        # A stale saved preference cannot override the directory in use.
+        from dataclasses import replace
+        server.setup._config = replace(server.setup._config, data_dir=str(tmp_path / "old"))
+        data = server.setup.status()["setup"]["data_dir"]
+        assert Path(data["resolved"]) == expected
+        assert data["source"] == ("default" if mode == "default" else "chosen")
+    finally:
+        server.server_close()
+
+
+def test_normal_setup_requires_owner_while_explicit_demo_does_not(tmp_path, monkeypatch):
+    monkeypatch.delenv("HAVEN_DATA_DIR", raising=False)
+    server, _ = make_server(0, data_dir=tmp_path / "normal", models_root=tmp_path / "models")
+    try:
+        assert server.setup.complete()["ok"] is False
+        assert not server.setup.status()["setup"]["completed"]
+        assert server.setup.declare_person(name="Synthetic member", role="member")["ok"]
+        assert server.setup.complete()["ok"] is False
+        assert server.setup.declare_person(name="Synthetic owner", role="owner")["ok"]
+        assert server.setup.complete()["setup"]["completed"] is True
+    finally:
+        server.server_close()
+    demo, _ = make_server(0, data_dir=tmp_path / "demo", models_root=tmp_path / "models", demo=True)
+    try:
+        assert demo.setup.complete()["setup"]["completed"] is True
+    finally:
+        demo.server_close()
 
 
 def test_provider_operational_metadata_is_rendered_by_the_web_system_surface() -> None:

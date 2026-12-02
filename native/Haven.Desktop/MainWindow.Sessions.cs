@@ -54,13 +54,24 @@ public sealed partial class MainWindow
         panel.Children.Add(choices); panel.Children.Add(input);
         panel.Children.Add(WorkflowButton("Load authorized sessions", async () =>
         {
-            await api.CapabilitiesAsync(Guid.NewGuid().ToString());
-            var result = await api.SessionsAsync(Guid.NewGuid().ToString());
             choices.Items.Clear();
-            foreach (var item in result.GetProperty("sessions").EnumerateArray())
-                choices.Items.Add(new ComboBoxItem { Content = item.GetProperty("session_id").GetString(), Tag = item.GetProperty("session_id").GetString() });
-            output.Text = choices.Items.Count == 0 ? "No authorized sessions." : "Select a session.";
+            jobsAndApprovals.Children.Clear();
+            try
+            {
+                await api.CapabilitiesAsync(Guid.NewGuid().ToString());
+                var result = await api.SessionsAsync(Guid.NewGuid().ToString());
+                foreach (var item in result.GetProperty("sessions").EnumerateArray())
+                    choices.Items.Add(new ComboBoxItem { Content = item.GetProperty("session_id").GetString(), Tag = item.GetProperty("session_id").GetString() });
+                output.Text = choices.Items.Count == 0 ? "No authorized sessions." : "Select a session.";
+            }
+            catch (SessionFailureException ex) when (ex.Message is "session_provider_unavailable" or "access_denied" or "session_unavailable_or_denied" or "capability_unavailable")
+            {
+                output.Text = ex.Message == "session_provider_unavailable"
+                    ? "The session provider is unavailable. Connect a provider and try again."
+                    : "Sessions are unavailable or access is not authorized. Check the provider and session grants.";
+            }
         }));
+        panel.Children.Add(output);
         panel.Children.Add(WorkflowButton("Inspect jobs and approvals", async () =>
         {
             var session=Selected();var generation=selectionGeneration;
@@ -93,7 +104,6 @@ public sealed partial class MainWindow
             var result = await api.CommandStatusAsync(uncertain.SessionId,uncertain.CommandId,Guid.NewGuid().ToString()); Show(result);
             if (result.GetProperty("state").GetString() == "recorded") { SessionPendingJournal.Clear(); uncertain = null; }
         }));
-        panel.Children.Add(output);
         return panel;
     }
 }

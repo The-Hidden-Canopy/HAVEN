@@ -99,6 +99,19 @@ def test_diagnostics_shape_in_real_and_demo_and_local_modes(real_server) -> None
             local_instance.server_close()
 
 
+def test_voice_status_reports_current_state_without_household_details(real_server):
+    instance, director, _ = real_server
+    result = _dispatch(instance, "voice.status", {})["result"]
+    assert result == {"ok": True, "enabled": False, "state": "dormant"}
+    director.voice_enabled = True
+    director.voice.sync_external_state("listening")
+    assert _dispatch(instance, "voice.status", {})["result"] == {
+        "ok": True, "enabled": True, "state": "listening",
+    }
+    director.voice.sync_external_state("dormant")
+    assert _dispatch(instance, "voice.status", {})["result"]["state"] == "dormant"
+
+
 def test_probe_provider_reachable_unreachable_and_absent(real_server) -> None:
     instance, _, _ = real_server
     reachable = _dispatch(instance, "system.probe", {})

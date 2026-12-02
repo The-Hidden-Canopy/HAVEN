@@ -405,35 +405,37 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task RunProjectsMutationAsync(Func<Task<JsonElement>> operation)
+    private async Task<bool> RunProjectsMutationAsync(Func<Task<JsonElement>> operation)
     {
         if (_client is null)
         {
-            return;
+            return false;
         }
         try
         {
             var envelope = await operation();
-            if (envelope.ValueKind == JsonValueKind.Object
-                && envelope.TryGetProperty("ok", out var ok)
-                && !ok.GetBoolean())
+            if (envelope.ValueKind != JsonValueKind.Object
+                || !envelope.TryGetProperty("ok", out var ok)
+                || ok.ValueKind != JsonValueKind.True)
             {
-                var message = envelope.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String
+                var message = envelope.ValueKind == JsonValueKind.Object && envelope.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String
                     ? error.GetString()
                     : "HAVEN Core refused the change.";
                 ProjectsErrorText.Text = message ?? "HAVEN Core refused the change.";
                 TasksErrorText.Text = message ?? "HAVEN Core refused the change.";
-                return;
+                return false;
             }
             ProjectsErrorText.Text = "";
             TasksErrorText.Text = "";
             await LoadProjectsAsync();
             await LoadTasksAsync();
+            return true;
         }
         catch (Exception ex)
         {
             ProjectsErrorText.Text = NativeFaults.Message(ex);
             TasksErrorText.Text = NativeFaults.Message(ex);
+            return false;
         }
     }
 

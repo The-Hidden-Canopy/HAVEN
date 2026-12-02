@@ -58,3 +58,12 @@ docs/gap-closure-*.md
 
 # Owner-local operational ledger, excluded from tracked release.
 /TASKS.md
+
+# Local verification records and generated variants are not public source.
+/docs/qa/*
+!/docs/qa/native-proof-loop.md
+/docs/screenshots/
+/native/**/bin-*/
+/native/**/obj-*/
+/tests/**/bin/
+/tests/**/obj/

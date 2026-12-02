@@ -39,6 +39,11 @@ class MarketplaceExecution(str, Enum):
     CONTENT_ONLY = "content_only"
 
 
+class MarketplacePricing(str, Enum):
+    FREE = "free"
+    PAID = "paid"
+
+
 class MarketplaceDistributionKind(str, Enum):
     LOCAL_CONTENT = "local_content"
     INSTALLER = "installer"
@@ -179,6 +184,7 @@ class MarketplaceItem:
     integration_ids: tuple[str, ...] = ()
     relationships: tuple[MarketplaceRelationship, ...] = ()
     distribution: tuple[MarketplaceDistribution, ...] = ()
+    pricing: MarketplacePricing | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "product_id", safe_product_id(self.product_id))
@@ -199,6 +205,8 @@ class MarketplaceItem:
             raise ValueError("haven_integration_available must be a boolean")
         if self.execution is not None and not isinstance(self.execution, MarketplaceExecution):
             object.__setattr__(self, "execution", MarketplaceExecution(self.execution))
+        if self.pricing is not None and not isinstance(self.pricing, MarketplacePricing):
+            object.__setattr__(self, "pricing", MarketplacePricing(self.pricing))
         if self.license_display is not None:
             object.__setattr__(self, "license_display", _text(self.license_display, name="license.display", required=False, max_length=160))
         if self.source_visibility is not None:
@@ -269,6 +277,7 @@ class MarketplaceItem:
             integration_ids=_string_tuple(integration.get("integration_ids"), name="integration_ids"),
             relationships=relationships,
             distribution=distribution,
+            pricing=MarketplacePricing(value["pricing"]) if value.get("pricing") is not None else None,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -285,6 +294,7 @@ class MarketplaceItem:
             "description": self.description,
             "platforms": list(self.platforms) or None,
             "execution": self.execution.value if self.execution is not None else None,
+            "pricing": self.pricing.value if self.pricing is not None else None,
             "license": {"display": self.license_display} if self.license_display else None,
             "source": (
                 {key: value for key, value in (("visibility", self.source_visibility), ("url", self.source_url)) if value}
@@ -328,6 +338,7 @@ __all__ = [
     "MarketplaceExecution",
     "MarketplaceItem",
     "MarketplaceKind",
+    "MarketplacePricing",
     "MarketplaceReleaseState",
     "MarketplaceRelationship",
     "safe_product_id",

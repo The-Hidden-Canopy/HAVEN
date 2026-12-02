@@ -29,6 +29,7 @@ from typing import Any, Callable
 from haven.core.time import require_aware_utc
 
 from .downloader import DownloadCancelledError, ModelSourceError, resolve_model_url
+from .download_lock import ModelDownloadInProgressError, model_download_lock
 from .manager import ModelManager
 
 _STAGING_DIRNAME = ".staging"
@@ -62,6 +63,7 @@ class DownloadJob:
     created_at: datetime
     updated_at: datetime
     error_correlation_id: str | None = None
+    cleanup_error: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "created_at", require_aware_utc(self.created_at, name="created_at"))
@@ -87,6 +89,8 @@ def job_to_dict(job: DownloadJob) -> dict[str, Any]:
         from haven.faults import describe, public_error_name
         payload["error"] = public_error_name(job.error)
         payload["fault"] = describe(payload["error"], "models.download", correlation_id=job.error_correlation_id)
+    if job.cleanup_error:
+        payload["cleanup_error"] = "model_staging_cleanup_failed"
     return payload
 
 
@@ -163,14 +167,20 @@ class DownloadJobManager:
     def cancel(self, job_id: str) -> bool:
         """Cooperatively cancel; False for unknown or already-terminal jobs."""
 
+        cancelled = None
+        callbacks = ()
         with self._lock:
             job = self._jobs.get(job_id)
             flag = self._cancel_flags.get(job_id)
             if job is None or flag is None or job.state in _TERMINAL_STATES:
                 return False
             flag.set()
-        if job.state is JobState.QUEUED:
-            self._transition(job_id, state=JobState.CANCELLED)
+            if job.state is JobState.QUEUED:
+                cancelled = replace(job, state=JobState.CANCELLED, updated_at=datetime.now(timezone.utc))
+                self._jobs[job_id] = cancelled
+                callbacks = tuple(self._callbacks)
+        if cancelled is not None:
+            self._notify(cancelled, callbacks)
         return True
 
     def subscribe(self, callback: Callable[[DownloadJob], None]) -> None:
@@ -190,27 +200,53 @@ class DownloadJobManager:
             if flag.is_set():
                 self._finish(job_id, JobState.CANCELLED)
                 return
-            self._transition(job_id, state=JobState.DOWNLOADING)
             try:
-                self._manager._install_resolved(
-                    resolved,
-                    url,
-                    progress=lambda received, total, name: self._progress(job_id, received, total, name),
-                    cancel=flag.is_set,
-                    staging_dir=staging,
-                    on_downloaded=lambda: self._finish(job_id, JobState.VERIFYING),
-                )
-            except DownloadCancelledError:
-                self._finish(job_id, JobState.CANCELLED)
-            except Exception as exc:
-                # Hash mismatch, storage failure, network error -- any
-                # exception from the shared install core ends the job as
-                # FAILED; a job thread never dies unobserved.
-                self._finish(job_id, JobState.FAILED, error=str(exc))
+                with model_download_lock(self._manager.models_root, resolved.manifest.id):
+                    outcome, error, cleanup_error = self._run_locked(job_id, resolved, url, flag, staging)
+            except ModelDownloadInProgressError:
+                self._finish(job_id, JobState.FAILED, error="model_download_in_progress")
+            except OSError as exc:
+                self._finish(job_id, JobState.FAILED, error=f"model download lock unavailable: {exc}")
             else:
-                self._finish(job_id, JobState.READY)
-            finally:
-                shutil.rmtree(staging, ignore_errors=True)
+                self._finish(job_id, outcome, error=error, cleanup_error=cleanup_error)
+
+    def _run_locked(self, job_id, resolved, url, flag, staging):
+        if flag.is_set():
+            return JobState.CANCELLED, None, None
+        started = self._transition(job_id, state=JobState.DOWNLOADING, _only_if_queued=True)
+        if started.state is not JobState.DOWNLOADING:
+            return JobState.CANCELLED, None, None
+        try:
+            self._manager._install_resolved(
+                resolved,
+                url,
+                progress=lambda received, total, name: self._progress(job_id, received, total, name),
+                cancel=flag.is_set,
+                staging_dir=staging,
+                on_downloaded=lambda: self._finish(job_id, JobState.VERIFYING),
+            )
+        except DownloadCancelledError:
+            outcome, error = JobState.CANCELLED, None
+        except Exception as exc:
+            outcome, error = JobState.FAILED, str(exc)
+        else:
+            outcome, error = JobState.READY, None
+        cleanup_error = None
+        try:
+            shutil.rmtree(staging)
+        except Exception as exc:
+            # No staging directory is normal if the download failed early.
+            if not isinstance(exc, FileNotFoundError) or staging.exists():
+                cleanup_error = str(exc) or type(exc).__name__
+                if outcome is JobState.READY:
+                    error = f"model installed but staging cleanup failed: {exc}"
+                elif outcome is JobState.CANCELLED:
+                    error = f"model download cancelled but staging cleanup failed: {exc}"
+                else:
+                    error = f"{error}; staging cleanup failed: {exc}"
+                outcome = JobState.FAILED
+        # Publication happens after cleanup and release of the model lock.
+        return outcome, error, cleanup_error
 
     def _progress(self, job_id: str, received: int, total: int | None, name: str) -> None:
         # Byte progress is bookkeeping, not a state transition: update the
@@ -245,7 +281,7 @@ class DownloadJobManager:
                 updated_at=datetime.now(timezone.utc),
             )
 
-    def _finish(self, job_id: str, state: JobState, *, error: str | None = None) -> None:
+    def _finish(self, job_id: str, state: JobState, *, error: str | None = None, cleanup_error: str | None = None) -> None:
         with self._lock:
             self._file_progress.pop(job_id, None)
             self._completed_bytes.pop(job_id, None)
@@ -253,11 +289,15 @@ class DownloadJobManager:
             current = self._jobs.get(job_id)
             if current is None or current.state in _TERMINAL_STATES:
                 return
-        self._transition(job_id, state=state, error=error)
+        self._transition(job_id, state=state, error=error, cleanup_error=cleanup_error, _unless_terminal=True)
 
-    def _transition(self, job_id: str, **changes) -> DownloadJob:
+    def _transition(self, job_id: str, *, _only_if_queued: bool = False, _unless_terminal: bool = False, **changes) -> DownloadJob:
         with self._lock:
             job = self._jobs[job_id]
+            if _unless_terminal and job.state in _TERMINAL_STATES:
+                return job
+            if _only_if_queued and (job.state is not JobState.QUEUED or self._cancel_flags[job_id].is_set()):
+                return job
             if changes.get("error") and not changes.get("error_correlation_id"):
                 changes["error_correlation_id"] = uuid.uuid4().hex
             updated = replace(job, updated_at=datetime.now(timezone.utc), **changes)

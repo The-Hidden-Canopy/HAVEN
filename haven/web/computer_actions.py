@@ -45,6 +45,7 @@ Every requested action:
 
 from __future__ import annotations
 
+import os
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -75,6 +76,24 @@ _SOURCE_PARAMETER = {
 }
 
 _RESOURCE_REQUIRED = frozenset({"filesystem.open", "filesystem.reveal"})
+
+
+def _same_resource_path(source: str, locator: str) -> bool:
+    """Allow Windows case variants only when they resolve to one entry.
+
+    Do not equate aliases, missing paths, or differently cased entries in a
+    case-sensitive directory merely because their names compare case-insensitively.
+    """
+    try:
+        left, right = Path(source), Path(locator)
+        if str(left) == str(right):
+            return True
+        if os.name != "nt" or os.path.normcase(str(left)) != os.path.normcase(str(right)):
+            return False
+        return (os.path.samefile(left, right)
+                and str(left.resolve(strict=True)) == str(right.resolve(strict=True)))
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def _new_id(prefix: str) -> str:
@@ -193,6 +212,17 @@ class ComputerActionService:
             del self._pending[request_id]
             return {"ok": False, "error": "computer access is not enabled, or no allowed folder is reachable"}
 
+        # Evidence can change while a human is reviewing a pending action.
+        # In particular, a case-variant path must still name the same entry.
+        resource_error = self._check_named_resource(
+            action=request.action, resource_id=request.resource_id, parameters=dict(request.parameters)
+        )
+        if resource_error is not None:
+            del self._pending[request_id]
+            self._record(request, ResourceActionDecision(DecisionStatus.DENY, resource_error),
+                         success=None, detail=None)
+            return {"ok": False, "error": resource_error}
+
         now = self._clock()
         principal = self._director.resident
         token = ConfirmationToken(
@@ -274,7 +304,7 @@ class ComputerActionService:
         source_parameter = _SOURCE_PARAMETER.get(action)
         if source_parameter is not None:
             source = (parameters or {}).get(source_parameter)
-            if source is not None and str(Path(source)) != str(Path(record.locator)):
+            if source is not None and not _same_resource_path(source, record.locator):
                 return "the named resource does not match the action's own source path"
         return None
 
@@ -314,12 +344,12 @@ class ComputerActionService:
         elif request.action == "filesystem.copy":
             self._observe_and_save(provider, params.get("destination"))
         elif request.action == "filesystem.move":
-            self._stale_moved_source(provider, params.get("source"))
+            self._stale_moved_source(provider, params.get("source"), request.resource_id)
             self._observe_and_save(provider, params.get("destination"))
         elif request.action == "filesystem.rename":
             source = params.get("source")
             new_name = params.get("new_name")
-            self._stale_moved_source(provider, source)
+            self._stale_moved_source(provider, source, request.resource_id)
             if source and new_name:
                 self._observe_and_save(provider, str(Path(source).with_name(new_name)))
 
@@ -330,7 +360,10 @@ class ComputerActionService:
         if record is not None:
             self._resource_store.save(record)
 
-    def _stale_moved_source(self, provider: FilesystemProvider, path: str | None) -> None:
+    def _stale_moved_source(self, provider: FilesystemProvider, path: str | None, resource_id: str | None = None) -> None:
+        if resource_id is not None:
+            self._resource_store.mark_stale(resource_id)
+            return
         if not path:
             return
         self._resource_store.mark_stale(provider.resource_id_for(path))

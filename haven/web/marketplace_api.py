@@ -21,6 +21,7 @@ def marketplace_item_row(item: MarketplaceItem) -> dict[str, Any]:
         "description": item.description,
         "platforms": list(item.platforms),
         "execution": item.execution.value if item.execution is not None else None,
+        "pricing": item.pricing.value if item.pricing is not None else None,
         "license": item.license_display,
         "source": {
             "visibility": item.source_visibility,

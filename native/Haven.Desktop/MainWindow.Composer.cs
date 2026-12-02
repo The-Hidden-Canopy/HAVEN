@@ -166,7 +166,13 @@ public sealed partial class MainWindow
         var proposalNotes = new List<string>();
         if (state.ValueKind == JsonValueKind.Object)
         {
-            var pending = state.TryGetProperty("pending", out var pendingValue) ? pendingValue.GetArrayLength() : 0;
+            var pendingAvailable = state.TryGetProperty("pending", out var pendingValue)
+                && pendingValue.ValueKind == JsonValueKind.Array;
+            var pending = pendingAvailable ? pendingValue.GetArrayLength() : 0;
+            if (!pendingAvailable)
+            {
+                proposalNotes.Add("confirmation status unavailable; check Home");
+            }
             if (pending > 0)
             {
                 proposalNotes.Add($"{pending} confirmation{(pending == 1 ? "" : "s")} awaiting your decision");
