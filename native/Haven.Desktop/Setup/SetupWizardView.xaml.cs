@@ -328,7 +328,7 @@ public sealed partial class SetupWizardView : UserControl
         StepContent.Children.Add(Body("HAVEN is a local-first assistant for your computer, your information, and the connected world around you."));
         StepContent.Children.Add(Body("This setup creates your local HAVEN installation. You can connect models, your computer, Home Assistant, devices, voice, and other providers now or add them later."));
         StepContent.Children.Add(Body("Your core configuration and history stay on this machine."));
-        StepContent.Children.Add(Body("Every step can be skipped or left at its default. The only firm requirement is naming an owner once you have connected a real provider. This takes about two minutes."));
+        StepContent.Children.Add(Body("Most steps can be skipped or left at their defaults. A normal installation needs a named household owner before setup can finish. This takes about two minutes."));
     }
 
     // -- step 2: data directory ----------------------------------------------

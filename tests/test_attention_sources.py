@@ -4,6 +4,7 @@ and excludes what the spec explicitly says does not belong (3.3)."""
 from __future__ import annotations
 
 import tempfile
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -69,6 +70,14 @@ def test_authority_source_splits_home_and_external_pending():
     for item in items:
         assert item.kind is AttentionKind.AUTHORITY
         assert item.dismissibility is Dismissibility.NONE
+
+
+def test_authority_source_keeps_valid_requests_when_a_record_is_malformed():
+    director = _FakeDirector((_FakePendingRequest("home-1"), object()))
+    source = AuthoritySource(director=director, computer_actions=None, identity=_FakeIdentity())
+    items, unavailable = source.collect_with_status(now=NOW)
+    assert [item.source_ref for item in items] == ["pending:home-1"]
+    assert unavailable == ("home_authority",)
 
 
 def test_authority_source_reads_computer_action_pending():
@@ -142,6 +151,17 @@ def test_task_source_excludes_merely_due_tasks():
         assert [item.source_ref for item in items] == ["task:blocked"]
         assert "blocker" in items[0].why_now.lower() or "Blocked on" in items[0].why_now
         assert items[0].kind is AttentionKind.BLOCKER
+
+
+def test_task_source_does_not_disclose_dependency_in_another_scope(tmp_path):
+    store = TaskStore(tmp_path / "tasks.db")
+    store.save(replace(_task("private-title", state="open"), scope_id="scope:other"))
+    store.save(_task("visible", state="blocked", dependency_ids=("private-title",)))
+    source = TaskSource(tasks_store=store, identity=_FakeIdentity())
+    items = source.collect(now=NOW, visible_scope_ids=(SCOPE,))
+    assert len(items) == 1
+    assert "private-title" not in str(items[0].to_dict())
+    assert "details are unavailable" in items[0].why_now
 
 
 def _project(project_id, *, status):

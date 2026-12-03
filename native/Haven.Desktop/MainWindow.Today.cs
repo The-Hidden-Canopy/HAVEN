@@ -304,12 +304,12 @@ public sealed partial class MainWindow
         {
             TodayFocusCard.Visibility = complete ? Visibility.Collapsed : Visibility.Visible;
             if (!complete)
-                TodayFocusHost.Children.Add(new TextBlock { Text = "Some sources are unavailable or not configured; Focus may be incomplete.", TextWrapping = TextWrapping.Wrap });
+                TodayFocusHost.Children.Add(new TextBlock { Text = "Source availability is incomplete or unknown; Focus may be incomplete.", TextWrapping = TextWrapping.Wrap });
             return Task.FromResult(!complete);
         }
         TodayFocusCard.Visibility = Visibility.Visible;
         if (!complete)
-            TodayFocusHost.Children.Add(new TextBlock { Text = "Some sources are unavailable or not configured; Focus may be incomplete.", TextWrapping = TextWrapping.Wrap });
+            TodayFocusHost.Children.Add(new TextBlock { Text = "Source availability is incomplete or unknown; Focus may be incomplete.", TextWrapping = TextWrapping.Wrap });
         TodayFocusHost.Children.Add(MakeTodayCard(item, focusStyle: true));
         return Task.FromResult(true);
     }
@@ -337,12 +337,12 @@ public sealed partial class MainWindow
         {
             TodayUpcomingCard.Visibility = complete ? Visibility.Collapsed : Visibility.Visible;
             if (!complete)
-                TodayUpcomingHost.Children.Add(new TextBlock { Text = "Some sources are unavailable or not configured; Upcoming may be incomplete.", TextWrapping = TextWrapping.Wrap });
+                TodayUpcomingHost.Children.Add(new TextBlock { Text = "Source availability is incomplete or unknown; Upcoming may be incomplete.", TextWrapping = TextWrapping.Wrap });
             return Task.FromResult(!complete);
         }
         TodayUpcomingCard.Visibility = Visibility.Visible;
         if (!complete)
-            TodayUpcomingHost.Children.Add(new TextBlock { Text = "Some sources are unavailable or not configured; Upcoming may be incomplete.", TextWrapping = TextWrapping.Wrap });
+            TodayUpcomingHost.Children.Add(new TextBlock { Text = "Source availability is incomplete or unknown; Upcoming may be incomplete.", TextWrapping = TextWrapping.Wrap });
         foreach (var item in items)
         {
             TodayUpcomingHost.Children.Add(MakeTodayCard(item, focusStyle: false));
@@ -374,11 +374,16 @@ public sealed partial class MainWindow
         }
 
         var items = Enumerate(needsYouRegion, "items").ToList();
-        var count = (int)GetInt(needsYouRegion, "count");
+        var count = items.Count;
         // Older or partially unavailable Core projections do not prove that
         // the observed count is the complete set of pending items.
         var complete = needsYouRegion.TryGetProperty("complete", out var completeValue) &&
-            completeValue.ValueKind == JsonValueKind.True;
+            completeValue.ValueKind == JsonValueKind.True &&
+            needsYouRegion.TryGetProperty("items", out var itemsValue) &&
+            itemsValue.ValueKind == JsonValueKind.Array &&
+            needsYouRegion.TryGetProperty("count", out var advertisedCount) &&
+            advertisedCount.ValueKind == JsonValueKind.Number &&
+            advertisedCount.TryGetInt32(out var reportedCount) && reportedCount == count;
 
         var authorityCount = items.Count(item => GetString(item, "kind") == "authority");
         TodayPendingBanner.Visibility = authorityCount > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -399,7 +404,7 @@ public sealed partial class MainWindow
             {
                 TodayNeedsYouHost.Children.Add(new TextBlock
                 {
-                    Text = "Some Needs You sources are unavailable; the list may be incomplete.",
+                    Text = "Needs You source availability is incomplete or unknown; the list may be incomplete.",
                     TextWrapping = TextWrapping.Wrap,
                 });
             }
@@ -412,7 +417,7 @@ public sealed partial class MainWindow
         {
             TodayNeedsYouHost.Children.Add(new TextBlock
             {
-                Text = "Some sources are unavailable; more items may be waiting.",
+                Text = "Source availability is incomplete or unknown; more items may be waiting.",
                 TextWrapping = TextWrapping.Wrap,
             });
         }
@@ -529,15 +534,21 @@ public sealed partial class MainWindow
             var result = await _client.GetNeedsYouAsync();
             if (result.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.False)
                 throw new InvalidOperationException("Needs You is unavailable.");
+            var allItems = Enumerate(result, "items").ToList();
             var complete = result.TryGetProperty("complete", out var completeValue) &&
-                completeValue.ValueKind == JsonValueKind.True;
-            var items = Enumerate(result, "items")
+                completeValue.ValueKind == JsonValueKind.True &&
+                result.TryGetProperty("items", out var itemsValue) &&
+                itemsValue.ValueKind == JsonValueKind.Array &&
+                result.TryGetProperty("count", out var advertisedCount) &&
+                advertisedCount.ValueKind == JsonValueKind.Number &&
+                advertisedCount.TryGetInt32(out var reportedCount) && reportedCount == allItems.Count;
+            var items = allItems
                 .Where(item => !_needsYouPaneAuthorityOnly || GetString(item, "kind") == "authority")
                 .ToList();
             if (items.Count == 0)
             {
                 NeedsYouPaneStatus.Text = !complete
-                    ? "Some sources are unavailable; the list may be incomplete."
+                    ? "Source availability is incomplete or unknown; the list may be incomplete."
                     : _needsYouPaneAuthorityOnly
                         ? "Nothing is waiting for your approval right now."
                         : "Nothing is waiting on you right now.";
@@ -545,7 +556,7 @@ public sealed partial class MainWindow
             }
             NeedsYouPaneStatus.Text = complete
                 ? $"{items.Count} item{(items.Count == 1 ? "" : "s")}."
-                : $"{items.Count} available item{(items.Count == 1 ? "" : "s")}; some sources are unavailable.";
+                : $"{items.Count} available item{(items.Count == 1 ? "" : "s")}; source availability is incomplete or unknown.";
             foreach (var item in items)
             {
                 NeedsYouPaneHost.Children.Add(MakeNeedsYouRow(item, showSnooze: true));

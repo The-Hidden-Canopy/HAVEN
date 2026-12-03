@@ -32,6 +32,30 @@ def test_exact_reviewed_registry():
     assert set(callbacks) == REVIEWED_ARTIFACT_OPERATIONS == set(EXPECTED.values())
 
 
+def test_reviewed_plugins_compose_with_inspectors_and_invalid_selection_fails_closed(tmp_path):
+    from test_reviewed_local_plugins import ghost
+
+    with boot(tmp_path) as server:
+        owner(server)
+        server.reviewed_local_plugins = (ghost(),)
+        server._bind_local_workflows(tmp_path)
+        features = server.local_workflows.feature_catalog({})["features"]
+        ids = {feature["feature_id"] for feature in features}
+        assert set(EXPECTED) <= ids
+        assert "haven.ghost-teacher" in ids
+
+        # A malformed host selection must neither activate a private broker nor
+        # remove the independently reviewed artifact inspectors.
+        server.reviewed_local_plugins = ("unreviewed",)
+        server.traceglass_broker = object()
+        server._bind_local_workflows(tmp_path)
+        features = server.local_workflows.feature_catalog({})["features"]
+        ids = {feature["feature_id"] for feature in features}
+        assert set(EXPECTED) <= ids
+        assert "haven.ghost-teacher" not in ids and "traceglass" not in ids
+        assert server.local_workflows._traceglass_routes is None
+
+
 def test_reviewed_feature_real_ipc_owner_lifecycle_and_no_raw_receipts(tmp_path):
     with boot(tmp_path) as server:
         dispatcher = server.build_ipc_dispatcher()

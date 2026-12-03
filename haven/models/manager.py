@@ -26,6 +26,7 @@ from .backends import BackendRegistry, LoadedModel, reference_backends
 from .catalog import CatalogEntry
 from .contracts import ModelDescriptor, ModelKind, ModelSource, safe_model_id
 from .detect import detect_folder, slugify_model_id
+from .download_lock import model_download_lock
 from .discovery import DiscoveryResult, scan_roots
 from .downloader import (
     HashMismatchError,
@@ -45,7 +46,7 @@ from .privacy import (
 )
 from .registry import ModelRecord, ModelRegistry
 from .states import ModelState
-from .storage import ModelStorage, default_models_root
+from .storage import ModelStorage, StorageError, default_models_root
 
 
 class ModelManagerError(RuntimeError):
@@ -220,7 +221,8 @@ class ModelManager:
         """Download entry path: resolve -> inspect -> download -> verify -> READY."""
 
         resolved = resolve_model_url(url)
-        return self._install_resolved(resolved, url, replace=replace)
+        with model_download_lock(self.models_root, resolved.manifest.id):
+            return self._install_resolved(resolved, url, replace=replace)
 
     def _install_resolved(
         self,
@@ -246,6 +248,10 @@ class ModelManager:
         """
 
         manifest = resolved.manifest
+        # Reject an already-installed destination before resetting its
+        # persisted registry record to REGISTERED on a failed retry.
+        if not replace and self._storage.is_installed(manifest.kind, manifest.id):
+            raise StorageError(f"model already installed: {manifest.kind.value}/{manifest.id}")
         self._register(manifest, ModelSource.DOWNLOADED, source_detail)
         try:
             if staging_dir is not None:

@@ -63,7 +63,10 @@ def _seed_blocked_task(instance) -> str:
 
 def test_no_signals_no_fabricated_items(server) -> None:
     result = _dispatch(server, "needs_you.list", {})["result"]
-    assert result == {"ok": True, "count": 0, "items": [], "generated_at": NOW.isoformat()}
+    assert result == {
+        "ok": True, "count": 0, "items": [], "generated_at": NOW.isoformat(),
+        "complete": True, "unavailable_sources": [],
+    }
 
 
 def test_blocked_task_surfaces_as_needs_you_blocker(server) -> None:

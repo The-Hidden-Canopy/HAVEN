@@ -58,6 +58,25 @@ def test_marketplace_is_available_without_network_or_settings_state(tmp_path):
         assert all("install_command" not in item for item in body["items"])
 
 
+def test_bundle_and_foundry_are_free_without_fabricating_other_prices_or_installs(tmp_path):
+    with _boot(tmp_path) as (instance, port):
+        status, body = _get(port, "/api/marketplace")
+        assert status == 200
+        items = {item["product_id"]: item for item in body["items"]}
+        assert items["bundle"]["pricing"] == "free"
+        assert items["neural-foundry"]["pricing"] == "free"
+        assert items["cartographer"]["pricing"] is None
+        assert items["bundle"]["release_state"] == "coming_soon"
+        assert not items["bundle"]["install_available"]
+        assert not items["neural-foundry"]["install_available"]
+        response = instance.build_ipc_dispatcher()(
+            request_message("pricing-test", "marketplace.list", {})
+        )["result"]
+        ipc_items = {item["product_id"]: item for item in response["items"]}
+        assert ipc_items["bundle"]["pricing"] == "free"
+        assert ipc_items["neural-foundry"]["pricing"] == "free"
+
+
 def test_marketplace_refresh_fails_closed_and_keeps_the_local_preview(tmp_path):
     with _boot(tmp_path) as (_instance, port):
         status, body = _post(port, "/api/marketplace/refresh")

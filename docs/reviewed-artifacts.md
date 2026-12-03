@@ -8,6 +8,12 @@ recorded in lifecycle receipts. The selected path is never passed to the
 host. An inspection is not a connection to a running product or an
 authorization to execute a project.
 
+After enabling an inspector, the related HAVEN page can open it directly:
+Tasks offers Crew, BuildThread and BUNDLE; Projects offers STRATA and Creator;
+Models offers Ask IDA, Neural Foundry and NeuroWeave. Select a record from
+that page to display its bounded report beside the existing workflow. This
+does not import source data into HAVEN or establish live state.
+
 | Inspector | Choose |
 |---|---|
 | BUNDLE | Saved BUNDLE snapshot JSON |

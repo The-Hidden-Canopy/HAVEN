@@ -51,6 +51,19 @@ starter list. It is intentionally marked `bundled_preview` and
 information architecture, but it is not a release catalog and it has no
 install action.
 
+The preview lists BUNDLE and Neural Foundry as **free**. Pricing is separate
+from release and installation status: BUNDLE remains marked coming soon,
+and neither entry gains an installer through this catalog. A missing pricing
+field means the price is not listed, not that a product is free. The optional
+`pricing` field accepts `free` or `paid`; a paid marker does not specify an
+amount, currency, purchase method or entitlement. The marketplace has no
+checkout or payment integration.
+
+For a signed remote catalog, pricing is part of the signed payload. The
+publisher must include the intended pricing in a newly signed catalog; HAVEN
+does not silently override an authenticated or cached remote listing with
+the local preview's values.
+
 ## Remote catalog trust
 
 HAVEN does not invent or silently trust a live Hub key. A deployment that has a

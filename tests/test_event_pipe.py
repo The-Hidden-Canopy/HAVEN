@@ -10,6 +10,8 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -205,6 +207,93 @@ def test_publisher_flushes_remaining_frames_on_stop():
     assert [frame["event"] for frame in delivered] == ["memory.changed"]
 
 
+def test_event_waiting_to_write_drops_closed_handle(monkeypatch):
+    from haven.ipc import events_pipe
+    publisher = EventPublisher(flush_interval=60.0)
+    server = NamedPipeEventServer(pipe_name=installation_pipe_name("event-close-race"),
+                                  auth_token="test", publisher=publisher)
+    writes = []
+    lock, attempted = threading.Lock(), threading.Event()
+    class SignallingLock:
+        def __enter__(self):
+            attempted.set()
+            lock.acquire()
+        def __exit__(self, *_):
+            lock.release()
+    server._write_lock = SignallingLock()
+    monkeypatch.setattr(events_pipe, "_push_message", lambda handle, event: writes.append(handle))
+    server._current_handle = 42
+    try:
+        lock.acquire()
+        try:
+            writer = threading.Thread(target=lambda: server._on_event({"event": "tasks.changed"}))
+            writer.start()
+            assert attempted.wait(5)
+            server._current_handle = None
+        finally:
+            lock.release()
+        writer.join(5)
+        assert not writer.is_alive() and writes == []
+    finally:
+        publisher.stop()
+
+
+def test_real_event_pipe_shutdown_has_no_fatal_handle_diagnostic():
+    # A caught Windows structured exception can be printed by faulthandler
+    # even while the inner test reports success; assert on the process output.
+    code = (
+        "import sys; sys.path.insert(0, 'tests'); "
+        "from test_event_pipe import test_event_pipe_is_push_only_after_authentication as run; "
+        "run(); run()"
+    )
+    result = subprocess.run([sys.executable, "-X", "faulthandler", "-c", code],
+                            cwd=Path(__file__).resolve().parents[1],
+                            capture_output=True, text=True, timeout=45)
+    assert result.returncode == 0, result.stderr
+    assert "Windows fatal exception" not in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def _exercise_slow_reader_shutdown():
+    from haven.ipc import event_message
+    publisher = EventPublisher(flush_interval=0.02, heartbeat_interval=60)
+    server = NamedPipeEventServer(pipe_name=installation_pipe_name("event-slow-shutdown"),
+                                  auth_token="test", publisher=publisher).start()
+    kernel32, handle = _connect(server.pipe_name)
+    writer = None
+    try:
+        assert _auth(kernel32, handle, "test")["ok"]
+        _read_message(kernel32, handle)  # core.connected
+        frame = event_message("tasks.changed", {"synthetic": "x" * 500_000})
+        started = threading.Event()
+        def write_without_reader():
+            started.set()
+            for _ in range(8):
+                server._on_event(frame)
+        writer = threading.Thread(target=write_without_reader, daemon=True)
+        writer.start()
+        assert started.wait(5)
+        time.sleep(0.2)
+        server.stop()
+        writer.join(5)
+        assert not writer.is_alive() and not server.is_running
+    finally:
+        kernel32.CloseHandle(handle)
+        server.stop()
+        publisher.stop()
+
+
+def test_real_event_shutdown_with_a_slow_reader_has_no_fatal_diagnostic():
+    code = ("import sys; sys.path.insert(0, 'tests'); "
+            "from test_event_pipe import _exercise_slow_reader_shutdown as run; run()")
+    result = subprocess.run([sys.executable, "-X", "faulthandler", "-c", code],
+                            cwd=Path(__file__).resolve().parents[1],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert "Windows fatal exception" not in result.stderr
+    assert "Traceback" not in result.stderr
+
+
 def test_event_pipe_requires_the_shared_auth_token():
     publisher = EventPublisher(flush_interval=0.05)
     server = NamedPipeEventServer(
@@ -361,6 +450,35 @@ def test_event_pipe_reaccepts_after_client_disconnects():
         assert frame["event"] == "core.connected"
         second[0].CloseHandle(second[1])
     finally:
+        server.stop()
+        publisher.stop()
+
+
+def test_event_pipe_can_restart_after_shutdown():
+    publisher = EventPublisher(flush_interval=0.05, heartbeat_interval=60.0)
+    server = NamedPipeEventServer(pipe_name=installation_pipe_name("event-stop-restart"),
+                                  auth_token="events-secret", publisher=publisher).start()
+    first = second = None
+    try:
+        first = _connect(server.pipe_name)
+        assert _auth(first[0], first[1], "events-secret")["ok"]
+        assert _read_message(first[0], first[1])["event"] == "core.connected"
+        server.stop()
+        assert not server.is_running
+        first[0].CloseHandle(first[1])
+        first = None
+        server.start()
+        second = _connect(server.pipe_name)
+        assert _auth(second[0], second[1], "events-secret")["ok"]
+        assert _read_message(second[0], second[1])["event"] == "core.connected"
+        publisher.publish("tasks.changed", origin="synthetic-restart")
+        frame = _read_message(second[0], second[1])
+        assert frame["event"] == "tasks.changed"
+        assert frame["payload"]["origin"] == "synthetic-restart"
+    finally:
+        for connection in (first, second):
+            if connection is not None:
+                connection[0].CloseHandle(connection[1])
         server.stop()
         publisher.stop()
 

@@ -20,6 +20,16 @@ NATIVE = ROOT / "native" / "Haven.Desktop"
 CORE_CLIENT = ROOT / "native" / "Haven.Core.Client"
 
 
+def test_task_refresh_does_not_erase_creation_feedback():
+    tasks = (NATIVE / "MainWindow.Tasks.cs").read_text(encoding="utf-8")
+    refresh = tasks.split("private async Task LoadTasksAsync()", 1)[1].split("private void OnTaskViewClicked", 1)[0]
+    assert 'if (TasksStatusText.Text is "Loading…" or "Refreshing…") TasksStatusText.Text = "";' in refresh
+    navigation = (NATIVE / "MainWindow.Navigation.cs").read_text(encoding="utf-8")
+    assert 'if (string.IsNullOrEmpty(TasksStatusText.Text)) TasksStatusText.Text = "Loading…";' in navigation
+    assert "TaskQuickAdd.SubmitAsync" in tasks
+    assert "_taskFastAddPending" in tasks
+
+
 def test_event_client_suppresses_intentional_disconnect_and_exposes_stall_state():
     text = (CORE_CLIENT / "HavenEventClient.cs").read_text(encoding="utf-8")
     assert "public bool IsStalled" in text

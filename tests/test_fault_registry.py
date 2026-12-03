@@ -68,6 +68,15 @@ def test_equivalent_http_and_ipc_failures_share_canonical_codes():
     assert "unknown private text" not in json.dumps(unknown)
 
 
+def test_session_failure_codes_are_bounded_without_disclosing_unknown_codes():
+    for code in ("access_denied", "session_provider_unavailable", "outcome_uncertain", "not_executed"):
+        result = public_failure({"ok": False, "code": code}, "sessions.call")
+        assert result["code"] == code
+    secret = "private-synthetic-session-token"
+    result = public_failure({"ok": False, "code": secret}, "sessions.call")
+    assert "code" not in result and secret not in json.dumps(result)
+
+
 def test_support_export_omits_private_paths_ids_receipt_evidence_and_future_fields(tmp_path, monkeypatch):
     server, _ = make_server(0, data_dir=tmp_path / "data", models_root=tmp_path / "models")
     marker = "PRIVATE-SYNTHETIC-EVIDENCE"

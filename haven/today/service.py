@@ -22,6 +22,13 @@ _GROUP_RANK = {"authority": 0, "deadline": 1, "commitment": 2, "suggestion": 3}
 _DEFAULT_CLOCK = lambda: datetime.now(timezone.utc)  # noqa: E731
 
 
+def _aware_now(clock) -> datetime:
+    value = clock()
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("Today clock must return a timezone-aware datetime")
+    return value
+
+
 class TodayService:
     def __init__(
         self,
@@ -68,7 +75,7 @@ class TodayService:
 
     def cards(self) -> dict:
         visible = self._identity.visible_scope_ids()
-        now = self._clock()
+        now = _aware_now(self._clock)
         cards: list[dict] = []
         unavailable: set[str] = set()
         cards.extend(self._authority_cards(now, unavailable))
@@ -96,7 +103,7 @@ class TodayService:
         first", and the two are never merged (spec 18's own rule)."""
 
         visible = self._identity.visible_scope_ids()
-        now = self._clock()
+        now = _aware_now(self._clock)
         unavailable: set[str] = set()
         deadlines = [
             card for card in self._deadline_cards(visible, now, unavailable) if card["card_id"] not in self._dismissed
@@ -128,7 +135,7 @@ class TodayService:
         viewport (spec 3.4's dedup rule, applied across regions too)."""
 
         visible = self._identity.visible_scope_ids()
-        now = self._clock()
+        now = _aware_now(self._clock)
         focus = self.focus()
         focus_id = (focus.get("item") or {}).get("card_id")
         unavailable = set(focus.get("unavailable_sources", ()))
@@ -177,6 +184,13 @@ class TodayService:
             pending = []
             unavailable.add("home_authority")
         for request in pending:
+            if (not isinstance(request, dict) or not isinstance(request.get("request_id"), str) or
+                    not request["request_id"].strip() or
+                    (request.get("title") is not None and not isinstance(request.get("title"), str)) or
+                    (request.get("detail") is not None and not isinstance(request.get("detail"), str)) or
+                    (request.get("expires_at") is not None and not isinstance(request.get("expires_at"), str))):
+                unavailable.add("home_authority")
+                continue
             cards.append(
                 {
                     "card_id": f"pending:{request['request_id']}",
@@ -192,23 +206,39 @@ class TodayService:
             )
         try:
             jobs = self._model_jobs.list()
+            if not isinstance(jobs, (list, tuple)):
+                raise TypeError("invalid model job result")
         except Exception:
             jobs = ()
             unavailable.add("models")
         for job in jobs:
-            if job.state.value != "failed":
+            try:
+                state = job.state.value
+                updated_at = job.updated_at
+                if not isinstance(updated_at, datetime) or updated_at.tzinfo is None or updated_at.utcoffset() is None:
+                    raise ValueError("model job time must be timezone-aware")
+                if not isinstance(job.job_id, str) or not job.job_id.strip():
+                    raise ValueError("model job identity is unavailable")
+                if state != "failed":
+                    continue
+                title = f"Download failed: {job.manifest_id or job.url}"
+                detail = job.error or "The model download failed and needs your decision."
+                if not isinstance(detail, str):
+                    raise ValueError("invalid model job detail")
+            except (AttributeError, TypeError, ValueError):
+                unavailable.add("models")
                 continue
             cards.append(
                 {
                     "card_id": f"job:{job.job_id}",
                     "group": "authority",
-                    "title": f"Download failed: {job.manifest_id or job.url}",
-                    "why_now": job.error or "The model download failed and needs your decision.",
+                    "title": title,
+                    "why_now": detail,
                     "scope_id": self._identity.personal_scope_id,
                     "evidence_refs": [job.job_id],
                     "next_action": {"label": "Open models", "route": "models"},
                     "suggestion": False,
-                    "at": job.updated_at.isoformat(),
+                    "at": updated_at.isoformat(),
                 }
             )
         return cards
@@ -236,16 +266,16 @@ class TodayService:
                 )
         try:
             calendar = self._comms.list_events()
-            if not isinstance(calendar, dict) or calendar.get("ok") is False:
+            if not isinstance(calendar, dict) or calendar.get("ok") is not True:
                 raise ValueError("calendar observation unavailable")
             events = calendar.get("events")
             if not isinstance(events, list):
                 raise ValueError("calendar observation has invalid events")
             status = calendar.get("status")
             source_errors = calendar.get("source_errors")
-            if (not isinstance(status, dict) or status.get("ok") is False or
+            if (not isinstance(status, dict) or status.get("ok") is not True or
                     status.get("configured") is not True or not isinstance(source_errors, list) or source_errors or
-                    not isinstance(status.get("sources"), list) or
+                    not isinstance(status.get("sources"), list) or not status.get("sources") or
                     any(not isinstance(source, dict) or source.get("read") is not True
                         for source in status.get("sources", ()))):
                 unavailable.add("calendar")

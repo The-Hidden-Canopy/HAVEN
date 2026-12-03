@@ -91,6 +91,75 @@ def test_download_starts_job_and_list_detail_and_model_ready(server) -> None:
         stub.shutdown()
 
 
+def test_http_job_does_not_report_ready_while_cleanup_is_blocked(server, monkeypatch) -> None:
+    from haven.models import jobs as jobs_module
+
+    _, port, _, models_root = server
+    stub, url = _serve_model("web-cleanup-order")
+    staging = models_root / ".staging" / "web-cleanup-order"
+    cleanup_started = threading.Event()
+    allow_cleanup = threading.Event()
+    cleanup_done = threading.Event()
+    original_rmtree = jobs_module.shutil.rmtree
+
+    def controlled_cleanup(path, *args, **kwargs):
+        if Path(path) != staging:
+            return original_rmtree(path, *args, **kwargs)
+        cleanup_started.set()
+        try:
+            if not allow_cleanup.wait(10):
+                raise AssertionError("test did not release staging cleanup")
+            return original_rmtree(path, *args, **kwargs)
+        finally:
+            cleanup_done.set()
+
+    monkeypatch.setattr(jobs_module.shutil, "rmtree", controlled_cleanup)
+    try:
+        status, body = _post(port, "/api/models/download", {"url": url})
+        assert status == 200 and body["ok"] is True
+        job_id = body["job_id"]
+        assert cleanup_started.wait(10)
+        assert staging.exists()
+        assert _job(server, job_id)["state"] == "verifying"
+        allow_cleanup.set()
+        assert cleanup_done.wait(10)
+        _wait_for(lambda: _job(server, job_id)["state"] == "ready")
+        assert not staging.exists()
+    finally:
+        allow_cleanup.set()
+        if cleanup_started.is_set():
+            assert cleanup_done.wait(10)
+        stub.shutdown()
+
+
+def test_http_job_exposes_cleanup_failure_without_private_details(server, monkeypatch) -> None:
+    from haven.models import jobs as jobs_module
+
+    _, port, _, models_root = server
+    stub, url = _serve_model("web-cleanup-failed")
+    staging = models_root / ".staging" / "web-cleanup-failed"
+    original_rmtree = jobs_module.shutil.rmtree
+
+    def fail_cleanup(path, *args, **kwargs):
+        if Path(path) == staging:
+            raise PermissionError("private-location-marker")
+        return original_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(jobs_module.shutil, "rmtree", fail_cleanup)
+    try:
+        _, body = _post(port, "/api/models/download", {"url": url})
+        job_id = body["job_id"]
+        _wait_for(lambda: _job(server, job_id)["state"] == "failed")
+        job = _job(server, job_id)
+        assert job["error"] == "model_installed_cleanup_failed"
+        assert job["cleanup_error"] == "model_staging_cleanup_failed"
+        assert job["fault"]["code"] == "HAVEN.MODELS.CLEANUP_FAILED"
+        assert "private-location-marker" not in json.dumps(job)
+        assert (models_root / "intelligence" / "web-cleanup-failed" / "weights.bin").is_file()
+    finally:
+        stub.shutdown()
+
+
 def test_download_resolution_failure_returns_ok_false_without_a_job(server) -> None:
     _, port, _, _ = server
     probe = __import__("socket").socket()

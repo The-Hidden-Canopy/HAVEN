@@ -20,6 +20,18 @@ class StorageError(RuntimeError):
     """Raised when an install/remove cannot be performed as asked."""
 
 
+def _comparison_path(path: str) -> str:
+    # Windows realpath may return one side with the extended-length prefix
+    # while a concurrently created directory resolves without it. Compare
+    # equivalent drive/UNC spellings without altering the path used for I/O.
+    if os.name == "nt":
+        if path[:8].upper() == "\\\\?\\UNC\\":
+            return "\\\\" + path[8:]
+        if path.startswith("\\\\?\\") and len(path) >= 7 and path[5:7] == ":\\":
+            return path[4:]
+    return path
+
+
 def default_models_root() -> Path:
     """`~/.haven/models`; pathlib home resolves HOME fallbacks portably."""
 
@@ -35,8 +47,8 @@ class ModelStorage:
         target = self.root / kind_value / str(model_id)
         # Defense in depth: ids are validated upstream, but the computed
         # target must still resolve inside the storage root before any write.
-        root_resolved = os.path.realpath(self.root)
-        target_resolved = os.path.realpath(target)
+        root_resolved = _comparison_path(os.path.realpath(self.root))
+        target_resolved = _comparison_path(os.path.realpath(target))
         try:
             common = os.path.commonpath((root_resolved, target_resolved))
         except ValueError:

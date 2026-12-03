@@ -314,7 +314,23 @@ public sealed partial class MainWindow
             {
                 card.Children.Add(new TextBlock
                 {
-                    Text = error,
+                    Text = error switch
+                    {
+                        "model_download_in_progress" => "This model is already downloading. Wait for that job to finish.",
+                        "model_installed_cleanup_failed" => "The model was installed, but temporary files could not be removed. Review storage before retrying.",
+                        "model_cancelled_cleanup_failed" => "The download was cancelled, but temporary files could not be removed. Review storage before retrying.",
+                        _ => error,
+                    },
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["HavenDangerBrush"],
+                });
+            }
+            if (GetString(job, "cleanup_error") == "model_staging_cleanup_failed"
+                && error is not ("model_installed_cleanup_failed" or "model_cancelled_cleanup_failed"))
+            {
+                card.Children.Add(new TextBlock
+                {
+                    Text = "Temporary download files could not be removed. Review storage before retrying.",
                     TextWrapping = TextWrapping.Wrap,
                     Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["HavenDangerBrush"],
                 });

@@ -172,24 +172,27 @@ class NamedPipeServer:
     def stop(self) -> None:
         self._stop.set()
         with self._handles_lock:
-            handles = tuple(self._handles)
-        for handle in handles:
-            try:
-                _KERNEL32.CancelIoEx(handle, None)
-            except OSError:
-                pass
-            try:
-                _KERNEL32.DisconnectNamedPipe(handle)
-            except OSError:
-                pass
-            try:
-                _KERNEL32.CloseHandle(handle)
-            except OSError:
-                pass
+            # The serving thread also closes handles. Keep them registered and
+            # locked while interrupting I/O so it cannot close a handle we are
+            # about to touch, then let that thread perform the normal close.
+            for handle in tuple(self._handles):
+                try:
+                    _KERNEL32.CancelIoEx(handle, None)
+                    _KERNEL32.DisconnectNamedPipe(handle)
+                except OSError:
+                    pass
         thread = self._thread
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=2)
-        self._thread = None
+            if thread.is_alive():
+                # A synchronous accept/read can remain blocked; claim any
+                # remaining handles exactly once before forcing it awake.
+                with self._handles_lock:
+                    for handle in tuple(self._handles):
+                        self._close_handle_locked(handle)
+                thread.join(timeout=2)
+            if not thread.is_alive() and self._thread is thread:
+                self._thread = None
 
     def _new_handle(self) -> int:
         handle = _KERNEL32.CreateNamedPipeW(
@@ -206,12 +209,20 @@ class NamedPipeServer:
         if value == _INVALID_HANDLE_VALUE or value == 0:
             raise _last_error("could not create HAVEN named pipe")
         with self._handles_lock:
+            if self._stop.is_set():
+                _KERNEL32.CloseHandle(value)
+                raise OSError("HAVEN named pipe server is stopping")
             self._handles.add(value)
         return value
 
     def _close_handle(self, handle: int) -> None:
         with self._handles_lock:
-            self._handles.discard(handle)
+            self._close_handle_locked(handle)
+
+    def _close_handle_locked(self, handle: int) -> None:
+        if handle not in self._handles:
+            return
+        self._handles.remove(handle)
         try:
             _KERNEL32.DisconnectNamedPipe(handle)
         finally:

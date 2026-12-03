@@ -143,6 +143,13 @@ public sealed partial class MainWindow
         {
             head.Children.Add(MakeChip(Sentence(kind.Replace('_', ' ')), "HavenStrokeBrush", "HavenMutedTextBrush"));
         }
+        var pricing = GetString(item, "pricing") switch
+        {
+            "free" => "Free",
+            "paid" => "Paid · price not listed",
+            _ => "Price not listed",
+        };
+        head.Children.Add(MakeChip(pricing, "HavenStrokeBrush", "HavenMutedTextBrush"));
         var integration = item.TryGetProperty("haven_integration", out var integrationValue)
             && integrationValue.ValueKind == JsonValueKind.Object
             && integrationValue.TryGetProperty("available", out var available)

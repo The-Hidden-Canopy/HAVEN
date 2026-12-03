@@ -3,7 +3,7 @@
   "catalog_version": "draft-2026-10-04",
   "publisher": "The Hidden Canopy LLC",
   "items": [
-    {"product_id": "neural-foundry", "display_name": "Neural Foundry", "kind": "developer_tool", "release_state": "available", "categories": ["intelligence", "developer_tools"]},
+    {"product_id": "neural-foundry", "display_name": "Neural Foundry", "kind": "developer_tool", "release_state": "available", "categories": ["intelligence", "developer_tools"], "pricing": "free"},
     {"product_id": "ida-cli-public", "display_name": "IDA CLI", "kind": "developer_tool", "release_state": "available", "categories": ["intelligence", "developer_tools"]},
     {"product_id": "strata", "display_name": "STRATA", "kind": "app", "release_state": "available", "categories": ["creative", "developer_tools"]},
     {"product_id": "sidechannel", "display_name": "SIDECHANNEL", "kind": "app", "release_state": "early_access", "categories": ["science", "sensing"]},
@@ -19,7 +19,7 @@
     {"product_id": "latch", "display_name": "Latch", "kind": "app", "release_state": "coming_soon", "categories": ["personal", "obligations"]},
     {"product_id": "drift", "display_name": "DRIFT", "kind": "app", "release_state": "coming_soon", "categories": ["personal", "continuity"]},
     {"product_id": "learning-companion", "display_name": "Learning Companion", "kind": "app", "release_state": "coming_soon", "categories": ["education", "personal"]},
-    {"product_id": "bundle", "display_name": "BUNDLE", "kind": "app", "release_state": "coming_soon", "categories": ["personal", "finance"]},
+    {"product_id": "bundle", "display_name": "BUNDLE", "kind": "app", "release_state": "coming_soon", "categories": ["personal", "finance"], "pricing": "free"},
     {"product_id": "glyph", "display_name": "GLYPH", "kind": "developer_tool", "release_state": "coming_soon", "categories": ["science", "transport"]},
     {"product_id": "galvani", "display_name": "GALVANI", "kind": "app", "release_state": "coming_soon", "categories": ["science"]},
     {"product_id": "menagerie", "display_name": "MENAGERIE", "kind": "developer_tool", "release_state": "coming_soon", "categories": ["science", "simulation", "creative"]},

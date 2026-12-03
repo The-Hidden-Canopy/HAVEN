@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import threading
 import time
 from ctypes import wintypes
 
@@ -155,3 +156,90 @@ def test_named_pipe_auth_response_disconnect_does_not_escape_server_loop(monkeyp
 
     monkeypatch.setattr(NamedPipeServer, "_write_message", staticmethod(disconnected))
     server._serve_client(1)
+
+
+def test_stop_and_serving_thread_close_handle_exactly_once(monkeypatch):
+    from haven.ipc import named_pipe
+    entered, release = threading.Event(), threading.Event()
+    class Kernel:
+        closed = 0
+        def CancelIoEx(self, handle, _):
+            entered.set()
+            assert release.wait(5)
+        def DisconnectNamedPipe(self, handle):
+            assert self.closed == 0
+        def CloseHandle(self, handle):
+            self.closed += 1
+            assert self.closed == 1
+    kernel = Kernel()
+    monkeypatch.setattr(named_pipe, "_KERNEL32", kernel)
+    server = NamedPipeServer(pipe_name=installation_pipe_name("shutdown-race"),
+                             auth_token="test", handler=lambda _: None)
+    server._handles.add(42)
+    def close_when_stopping():
+        assert entered.wait(5)
+        server._close_handle(42)
+    worker = threading.Thread(target=close_when_stopping)
+    server._thread = worker
+    worker.start()
+    stopper = threading.Thread(target=server.stop)
+    stopper.start()
+    try:
+        assert entered.wait(5)
+        release.set()
+        stopper.join(5)
+        worker.join(5)
+        assert not stopper.is_alive() and not worker.is_alive()
+        assert kernel.closed == 1 and not server._handles
+        server._close_handle(42)
+        assert kernel.closed == 1
+    finally:
+        release.set()
+        stopper.join(5)
+        worker.join(5)
+
+
+def test_new_handle_after_stop_is_closed_without_registration(monkeypatch):
+    from haven.ipc import named_pipe
+    class Kernel:
+        closed = []
+        def CreateNamedPipeW(self, *_): return 43
+        def CloseHandle(self, handle): self.closed.append(handle)
+    kernel = Kernel()
+    monkeypatch.setattr(named_pipe, "_KERNEL32", kernel)
+    server = NamedPipeServer(pipe_name=installation_pipe_name("stopped-accept"),
+                             auth_token="test", handler=lambda _: None)
+    server._stop.set()
+    with pytest.raises(OSError, match="stopping"):
+        server._new_handle()
+    assert kernel.closed == [43] and not server._handles
+
+
+def test_stop_while_waiting_for_client_finishes_without_leaking_handle():
+    server = NamedPipeServer(pipe_name=installation_pipe_name("waiting-stop"),
+                             auth_token="test", handler=lambda _: None).start()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        with server._handles_lock:
+            if server._handles:
+                break
+        time.sleep(0.02)
+    else:
+        pytest.fail("server never entered its accept loop")
+    server.stop()
+    assert not server.is_running
+    with server._handles_lock:
+        assert not server._handles
+    server.stop()
+
+
+def test_stop_does_not_report_a_stuck_worker_as_stopped():
+    class StuckWorker:
+        def join(self, timeout): pass
+        def is_alive(self): return True
+    server = NamedPipeServer(pipe_name=installation_pipe_name("stuck-stop"),
+                             auth_token="test", handler=lambda _: None)
+    worker = StuckWorker()
+    server._thread = worker
+    server.stop()
+    assert server.is_running and server._thread is worker
