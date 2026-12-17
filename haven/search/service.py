@@ -65,6 +65,8 @@ class HavenSearchService:
         self._claims = claims
 
     def search(self, query: SearchQuery) -> tuple[SearchHit, ...]:
+        if query.scope_ids == ():
+            return ()
         needle = query.text.lower()
         candidates = self._candidate_resources(query)
 
@@ -112,7 +114,7 @@ class HavenSearchService:
         claims = self._claims.list_all()
         now = datetime.now(timezone.utc)
         for claim in claims:
-            if query.scope_ids and claim.scope_id not in query.scope_ids:
+            if query.scope_ids is not None and claim.scope_id not in query.scope_ids:
                 continue
             if is_stale(claim, now=now) and not query.include_stale:
                 continue
@@ -138,7 +140,7 @@ class HavenSearchService:
                     hits[resource.resource_id] = candidate
 
     def _candidate_resources(self, query: SearchQuery):
-        if query.scope_ids:
+        if query.scope_ids is not None:
             seen: dict[str, object] = {}
             for scope_id in query.scope_ids:
                 for record in self._resources.list_by_scope(scope_id):
@@ -149,7 +151,7 @@ class HavenSearchService:
     def _passes_filters(self, record, query: SearchQuery) -> bool:
         if record.stale and not query.include_stale:
             return False
-        if query.scope_ids and record.scope_id not in query.scope_ids:
+        if query.scope_ids is not None and record.scope_id not in query.scope_ids:
             return False
         if query.resource_types and record.resource_type not in query.resource_types:
             return False
@@ -163,11 +165,11 @@ class HavenSearchService:
                 return _METADATA_MATCH_SCORE, f"matched metadata field {key!r}"
         return None, None
 
-    def _related_resource_ids(self, resource_id: str, *, scope_ids: tuple[str, ...]):
+    def _related_resource_ids(self, resource_id: str, *, scope_ids: tuple[str, ...] | None):
         assert self._ontology is not None
-        for edge in self._ontology.edges_from(resource_id, scope_ids=scope_ids or None):
+        for edge in self._ontology.edges_from(resource_id, scope_ids=scope_ids):
             yield edge.object, edge.predicate, "from"
-        for edge in self._ontology.edges_to(resource_id, scope_ids=scope_ids or None):
+        for edge in self._ontology.edges_to(resource_id, scope_ids=scope_ids):
             yield edge.subject, edge.predicate, "to"
 
 

@@ -299,6 +299,7 @@ def test_backup_lifecycle_create_list_restore_delete() -> None:
                 "identity.json",
                 "projects.db",
                 "tasks.db",
+                "contacts.db",
                 "decisions.db",
                 "features.json",
                 "goals.db",

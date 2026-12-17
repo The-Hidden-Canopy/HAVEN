@@ -6,8 +6,9 @@ one input among several a ranking pass could combine with recency,
 `haven.ontology` relationships, `haven.knowledge` claims, resource type
 filters, and scope membership -- optional embeddings are ranking machinery
 that could plug into that combination later, never the architecture itself.
-A query without a scope filter is a query across every scope the caller can
-see; enforcing "can see" is a future authority concern, not this record's.
+An omitted scope filter is reserved for trusted internal searches; callers
+at an authorization boundary must supply the principal's visible scopes.
+An explicitly empty scope tuple means that no scopes are visible.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ def _require_text(value: str, *, name: str) -> str:
 @dataclass(frozen=True)
 class SearchQuery:
     text: str
-    scope_ids: tuple[str, ...] = ()
+    scope_ids: tuple[str, ...] | None = None
     resource_types: tuple[str, ...] = ()
     limit: int = 20
     include_stale: bool = False
@@ -35,7 +36,8 @@ class SearchQuery:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "text", _require_text(self.text, name="text"))
-        object.__setattr__(self, "scope_ids", tuple(self.scope_ids))
+        if self.scope_ids is not None:
+            object.__setattr__(self, "scope_ids", tuple(self.scope_ids))
         object.__setattr__(self, "resource_types", tuple(self.resource_types))
         if not isinstance(self.limit, int) or isinstance(self.limit, bool) or self.limit <= 0:
             raise ValueError("limit must be a positive integer")

@@ -12,8 +12,10 @@ build/
 native/haven-bt/build/
 # WinUI/.NET desktop build output is generated locally and must not be committed.
 native/Haven.Desktop/bin/
+native/Haven.Desktop/bin-integration/
 native/Haven.Desktop/obj/
 native/Haven.Core.Client/bin/
+native/Haven.Core.Client/bin-integration/
 native/Haven.Core.Client/obj/
 native/Haven.Desktop.Tests/bin/
 native/Haven.Desktop.Tests/obj/

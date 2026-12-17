@@ -13,6 +13,8 @@ from typing import Any, Iterable, Mapping
 
 from .time import require_aware_utc
 
+NO_DECLARED_OWNER_ACTOR_ID = "no_owner_declared"
+
 
 def _require_text(value: str, *, name: str) -> str:
     if not isinstance(value, str) or not value.strip():

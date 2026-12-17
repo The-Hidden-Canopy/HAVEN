@@ -67,6 +67,7 @@ _register("CORE.STARTUP_FAILED", "core", "HAVEN Core could not start.", "Inspect
 _register("CORE.OUTCOME_UNCERTAIN", "core", "The operation's final outcome is uncertain.", "Inspect durable state and reconcile before retrying; do not repeat an external effect blindly.")
 _register("MEMORY.CONFLICT", "memory", "The decision register changed before this write committed.", "Refresh the current generation and review the new record before retrying.", True)
 _register("MEMORY.SOURCE_CHANGED", "memory", "The referenced document no longer matches the reviewed evidence.", "Re-observe the document and reconsider the affected decision.")
+_register("PEOPLE.APPROVAL_REQUIRED", "people", "The note requires explicit approval before it can be saved.", "Review the note and approve it before saving.")
 _register("STORAGE.IO_FAILED", "storage", "A local persistence operation failed.", "Inspect local storage availability and current durable state before retrying.", False, "Storage capacity, permissions or an interrupted write may be involved.")
 _register("RECOVERY.PENDING", "recovery", "Recovery requires an explicit current decision.", "Preserve existing files and review the recovery checkpoint before changing data.")
 _register("PROVIDERS.UNAVAILABLE", "providers", "The provider did not produce a usable result.", "Review provider health and its current connection configuration.", True, "The provider or its transport may be unavailable.")
@@ -106,6 +107,10 @@ ALIASES = {
     "native IPC authentication failed": "IPC.AUTHENTICATION_FAILED",
     "invalid JSON body": "IPC.INVALID_REQUEST",
     "request_invalid": "IPC.INVALID_REQUEST", "invalid IPC request": "IPC.INVALID_REQUEST",
+    "note_approval_required": "PEOPLE.APPROVAL_REQUIRED",
+    "person_not_found": "PEOPLE.NOT_FOUND", "household_member_not_found": "PEOPLE.NOT_FOUND",
+    "note_not_found": "PEOPLE.NOT_FOUND", "invalid_vcard": "PEOPLE.INVALID_INPUT",
+    "reminders_unavailable": "TASKS.NOT_CONFIGURED",
     "generation_conflict": "MEMORY.CONFLICT", "revision_conflict": "MEMORY.CONFLICT",
     "document_changed": "MEMORY.SOURCE_CHANGED", "source_changed": "MEMORY.SOURCE_CHANGED",
     "outcome_uncertain": "CORE.OUTCOME_UNCERTAIN", "service_replaced": "IPC.UNAVAILABLE",

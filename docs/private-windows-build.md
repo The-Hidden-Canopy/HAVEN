@@ -22,7 +22,7 @@ read the HAVEN data directory. If Python is installed in a controlled private
 runtime, pass its base directory explicitly:
 
 ```powershell
-.\scripts\build_private_windows.ps1 -SourceCommit <reviewed-full-commit-sha> -PythonHome D:\Path\To\Python -Force
+.\scripts\build_private_windows.ps1 -SourceCommit <reviewed-full-commit-sha> -PythonHome <Python home> -Force
 ```
 
 Only `python.exe`, `pythonw.exe`, the standard-library `Lib`, and the standard

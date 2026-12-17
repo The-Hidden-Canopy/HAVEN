@@ -21,7 +21,9 @@ CANCELLED = "cancelled"
 TASK_STATES = frozenset({PROPOSED, OPEN, IN_PROGRESS, BLOCKED, DONE, CANCELLED})
 TERMINAL_STATES = frozenset({DONE, CANCELLED})
 TASK_TRANSITIONS = {
-    PROPOSED: frozenset({OPEN, CANCELLED}),
+    # BLOCKED is the result of explicit OPEN acceptance with unmet dependencies;
+    # the task service does not accept a direct PROPOSED -> BLOCKED request.
+    PROPOSED: frozenset({OPEN, BLOCKED, CANCELLED}),
     OPEN: frozenset({IN_PROGRESS, BLOCKED, CANCELLED}),
     IN_PROGRESS: frozenset({OPEN, BLOCKED, CANCELLED}),
     BLOCKED: frozenset({OPEN, IN_PROGRESS, CANCELLED}),
@@ -59,6 +61,7 @@ class TaskRecord:
     completed_at: datetime | None = None
     completion_evidence_refs: tuple[str, ...] = ()
     completion_evidence_source: str | None = None
+    recurrence_anchor_day: int | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "task_id", _require_text(self.task_id, name="task_id"))
@@ -75,6 +78,11 @@ class TaskRecord:
             raise ValueError(f"priority must be one of {sorted(PRIORITIES)}, got {self.priority!r}")
         if self.recurrence is not None and self.recurrence not in RECURRENCES:
             raise ValueError(f"recurrence must be one of {sorted(RECURRENCES)}, got {self.recurrence!r}")
+        if self.recurrence_anchor_day is not None and (
+            self.recurrence != "monthly" or isinstance(self.recurrence_anchor_day, bool)
+            or not isinstance(self.recurrence_anchor_day, int) or not 1 <= self.recurrence_anchor_day <= 31
+        ):
+            raise ValueError("recurrence_anchor_day must be a day from 1 to 31 on a monthly task")
         for field_name in ("due_at", "completed_at"):
             value = getattr(self, field_name)
             if value is not None and (value.tzinfo is None or value.utcoffset() is None):

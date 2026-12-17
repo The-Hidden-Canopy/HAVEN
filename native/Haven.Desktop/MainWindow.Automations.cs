@@ -386,6 +386,12 @@ public sealed partial class MainWindow
             ? triggerValue
             : default;
         var schedulerRow = Enumerate(_resourceScheduler).FirstOrDefault(row => GetString(row, "rule_id") == ruleId);
+        JsonElement reviewValue = default;
+        var reviewKnown = schedulerRow.ValueKind == JsonValueKind.Object
+            && schedulerRow.TryGetProperty("review_required", out reviewValue)
+            && (reviewValue.ValueKind == JsonValueKind.True || reviewValue.ValueKind == JsonValueKind.False);
+        var reviewRequired = reviewKnown && reviewValue.ValueKind == JsonValueKind.True;
+        var reviewUnavailable = status == "approved" && !reviewKnown;
 
         var card = new StackPanel { Spacing = 4 };
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -404,7 +410,10 @@ public sealed partial class MainWindow
         head.Children.Add(MakeChip(Sentence(status), chipTint, chipForeground));
         if (status == "approved")
         {
-            head.Children.Add(MakeStatusPill(enabled ? "Enabled" : "Paused", enabled));
+            head.Children.Add(MakeStatusPill(reviewRequired ? "Review required"
+                                            : reviewUnavailable ? "Review status unavailable"
+                                            : enabled ? "Enabled" : "Paused",
+                                            !reviewRequired && !reviewUnavailable && enabled));
         }
         card.Children.Add(head);
         card.Children.Add(new TextBlock
@@ -417,6 +426,14 @@ public sealed partial class MainWindow
         {
             $"Trigger: {GetString(trigger, "kind") ?? "unknown"}",
         };
+        if (reviewRequired)
+        {
+            details.Add("This rule cannot run. Revoke it and create a new rule for owner approval.");
+        }
+        else if (reviewUnavailable)
+        {
+            details.Add("Could not verify the rule's review status.");
+        }
         var lastOutcome = GetString(schedulerRow, "last_outcome");
         if (lastOutcome is not null)
         {
@@ -436,7 +453,7 @@ public sealed partial class MainWindow
             approve.Click += async (_, _) => await ApproveResourceAutomationAsync(ruleId);
             buttons.Children.Add(approve);
         }
-        if (status == "approved")
+        if (status == "approved" && !reviewRequired && !reviewUnavailable)
         {
             var toggle = new Button { Content = enabled ? "Pause" : "Enable" };
             toggle.Click += async (_, _) => await SetResourceAutomationEnabledAsync(ruleId, !enabled);

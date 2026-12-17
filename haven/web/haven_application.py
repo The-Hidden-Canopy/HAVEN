@@ -38,6 +38,7 @@ from haven.core.domain import (
     DomainEvent,
     EvidenceStatus,
     EventType,
+    NO_DECLARED_OWNER_ACTOR_ID,
     Principal,
     Rule,
     RuleDraft,
@@ -364,12 +365,12 @@ class HavenApplication:
         self.resident = (
             resident
             if resident is not None
-            else Principal(actor_id="no_owner_declared", household_id=self.household_id, role_tier=RoleTier.MEMBER)
+            else Principal(actor_id=NO_DECLARED_OWNER_ACTOR_ID, household_id=self.household_id, role_tier=RoleTier.MEMBER)
         )
         self.owner = (
             owner
             if owner is not None
-            else Principal(actor_id="no_owner_declared", household_id=self.household_id, role_tier=RoleTier.OWNER)
+            else Principal(actor_id=NO_DECLARED_OWNER_ACTOR_ID, household_id=self.household_id, role_tier=RoleTier.OWNER)
         )
         # False only for a real household with nobody declared yet -- the
         # state `_chat_intent`/`device_command` refuse to act under.
@@ -382,6 +383,7 @@ class HavenApplication:
         self._glow_target: str | None = None
         self._conversation: list[dict[str, Any]] = []
         self._decision_context_provider = None
+        self._people_query_provider = None
         self._pending: dict[str, PendingRequest] = {}
         self._direct_actions: dict[str, ActionProposal] = {}
         self._auto_allow: set[str] = set()
@@ -1404,12 +1406,18 @@ class HavenApplication:
     def _chat_intent(self, text: str, focus: str | None = None) -> None:
         """Route one utterance through the provider's proposed intent.
 
-        Classification lives in the intelligence seam: the director builds
-        an AgentContext (bounded world + room focus) and the provider
-        proposes exactly one intent, which is routed here. Nothing executes
-        without crossing authority. Voice and typed text share this path;
-        stop-phrases are intercepted before it (VoiceSession).
+        Recognized People questions are answered from the local store before
+        the intelligence seam. Other classification lives in that seam: the
+        director builds an AgentContext (bounded world + room focus) and the
+        provider proposes exactly one intent, which is routed here. Nothing
+        executes without crossing authority. Voice and typed text share this
+        path; stop-phrases are intercepted before it (VoiceSession).
         """
+        if self._people_query_provider is not None:
+            answer = self._people_query_provider(text)
+            if answer is not None:
+                self._say("haven", answer)
+                return
         now = self._clock()
         intent = self.runtime.intelligence_provider.interpret_intent(
             text,
@@ -1583,6 +1591,9 @@ class HavenApplication:
 
     def set_decision_context_provider(self, provider) -> None:
         self._decision_context_provider = provider
+
+    def set_people_query_provider(self, provider) -> None:
+        self._people_query_provider = provider
 
     def _world_names(self) -> dict[str, str]:
         names: dict[str, str] = {}

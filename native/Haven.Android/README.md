@@ -98,7 +98,7 @@ fallback grant is made.
 
 Run `python -m pytest -q tests/test_android_pairing.py tests/test_android_host.py tests/test_android_bridge.py tests/test_external_agent_transport.py tests/test_external_agent_actions.py`.
 Run the Android-independent presentation classification tests with
-`.\native\Haven.Android\test-outcome.ps1 -JavaHome 'E:\Program Files\PyCharm Community Edition 2023.1.2\jbr'`.
+`.\native\Haven.Android\test-outcome.ps1 -JavaHome '<JDK home>'`.
 The HTTPS test uses pytest and the existing optional `cryptography` dependency,
 and creates a disposable test certificate and synthetic credentials. Tests
 allow loopback only. They exercise the real demo director, external admission,

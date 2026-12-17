@@ -89,6 +89,7 @@ from ..identity import LocalIdentityProvider, provision_identity
 from ..scopes.migration import migrate_household_first_installation
 from ..scopes.store import ScopeStore
 from ..application import ProjectService, TaskService
+from ..people import PeopleService, PeopleStore, next_weekday
 from ..automation import (
     AutomationEventFeed,
     ComputerResourceAutomationEmitter,
@@ -217,6 +218,11 @@ _IPC_METHOD_EVENTS = {
     "people.add": "home.state.changed",
     "people.update": "home.state.changed",
     "people.remove": "home.state.changed",
+    "people.contacts.create": "people.changed",
+    "people.contacts.import_vcards": "people.changed",
+    "people.contacts.notes.save": "people.changed",
+    "people.contacts.household.link": "people.changed",
+    "people.contacts.followups.suggest": "people.changed",
     "contexts.add": "home.state.changed",
     "contexts.update": "home.state.changed",
     "contexts.remove": "home.state.changed",
@@ -526,6 +532,7 @@ class HavenWebServer(ThreadingHTTPServer):
             event_listener=self.task_automation_events.changed,
         )
         self.knowledge.set_mutation_listener(_sync_listener)
+        self._bind_people(Path(resolved_data_dir))
         self._register_sync_appliers()
         # Application/window awareness (milestone E): observation-only
         # provider over win32, projected into the personal scope; the one
@@ -1164,9 +1171,9 @@ class HavenWebServer(ThreadingHTTPServer):
         """
 
         def _visible_scope_ids(params: dict) -> tuple[str, ...]:
-            requested = params.get("scope_ids", ())
+            requested = params.get("scope_ids")
             if requested is None:
-                requested = ()
+                return self.identity.visible_scope_ids()
             if not isinstance(requested, (list, tuple)) or any(
                 not isinstance(scope_id, str) or not scope_id.strip() for scope_id in requested
             ):
@@ -1177,7 +1184,7 @@ class HavenWebServer(ThreadingHTTPServer):
                 # Fail closed: no caller-supplied scope may widen visibility
                 # beyond the principal's memberships.
                 raise ValueError("the requested scopes are not visible to the authenticated principal")
-            return visible
+            return requested_ids
 
         def _search(params: dict) -> dict:
             text = params.get("text")
@@ -1194,6 +1201,7 @@ class HavenWebServer(ThreadingHTTPServer):
             include_stale = params.get("include_stale", False)
             if not isinstance(include_stale, bool):
                 raise ValueError("include_stale must be a boolean")
+            principal = self.identity.current_principal()
             query = SearchQuery(
                 text=text,
                 scope_ids=_visible_scope_ids(params),
@@ -1202,7 +1210,7 @@ class HavenWebServer(ThreadingHTTPServer):
                 include_stale=include_stale,
             )
             hits = self.search.search(query)
-            return {
+            payload = {
                 "hits": [
                     {
                         "resource_id": hit.resource_id,
@@ -1218,6 +1226,10 @@ class HavenWebServer(ThreadingHTTPServer):
                     for hit in hits
                 ]
             }
+            if (self.identity.current_principal() != principal
+                    or not set(query.scope_ids) <= set(self.identity.visible_scope_ids())):
+                raise ValueError("authorization changed during search")
+            return payload
 
         def _context_preview(params: dict) -> dict:
             if "scope_ids" in params:
@@ -1277,6 +1289,8 @@ class HavenWebServer(ThreadingHTTPServer):
                     "query_id": bundle.query_id,
                     "principal_id": bundle.principal_id,
                     "created_at": bundle.created_at.isoformat(),
+                    "as_of": bundle.as_of.isoformat() if bundle.as_of else None,
+                    "historical_snapshot_available": False,
                     "filter_policy_version": bundle.filter_policy_version,
                     "unavailable_domains": list(bundle.unavailable_domains),
                     "truncated": bundle.truncated,
@@ -1292,9 +1306,11 @@ class HavenWebServer(ThreadingHTTPServer):
                             "source_refs": list(item.source_refs),
                             "source_revision": item.source_revision,
                             "observed_at": item.observed_at.isoformat() if item.observed_at else None,
+                            "recorded_at": item.recorded_at.isoformat() if item.recorded_at else None,
                             "confidence": item.confidence,
                             "ranking_reason": item.ranking_reason,
                             "claim_state": item.claim_state,
+                            "task_state": item.task_state,
                         }
                         for item in bundle.slices
                     ],
@@ -1792,6 +1808,7 @@ class HavenWebServer(ThreadingHTTPServer):
                         "next_run_at": row.next_run_at,
                         "last_fired_at": row.last_fired_at,
                         "last_outcome": row.last_outcome,
+                        "review_required": row.review_required,
                     }
                     for row in self.resource_automations.scheduler_status()
                 ],
@@ -1850,8 +1867,8 @@ class HavenWebServer(ThreadingHTTPServer):
             }
 
         def _resource_principal(*, owner: bool = False) -> Principal:
-            if owner and getattr(self.director, "owner", None) is not None:
-                return self.director.owner
+            if owner and not getattr(self.director, "has_declared_owner", False):
+                raise ValueError("a declared household owner is required")
             return self.identity.current_principal()
 
         def _resource_automations_create(params: dict) -> dict:
@@ -2212,6 +2229,14 @@ class HavenWebServer(ThreadingHTTPServer):
             due_error, due_at = _tasks_parse_due(params)
             if due_error is not None:
                 raise ValueError(due_error)
+            optional_updates = {}
+            if "due_at" in params:
+                optional_updates["due_at"] = due_at
+            if "assignee_person_id" in params:
+                assignee = params["assignee_person_id"]
+                if assignee is not None and (not isinstance(assignee, str) or not assignee.strip()):
+                    raise ValueError("assignee_person_id must be a non-empty string or null")
+                optional_updates["assignee_person_id"] = assignee
             return self.tasks_service.update(
                 self.identity.visible_scope_ids(),
                 task_id.strip(),
@@ -2220,13 +2245,8 @@ class HavenWebServer(ThreadingHTTPServer):
                 detail=params.get("detail") if isinstance(params.get("detail"), str) else None,
                 state=params.get("state") if isinstance(params.get("state"), str) else None,
                 priority=params.get("priority") if isinstance(params.get("priority"), str) else None,
-                due_at=due_at,
-                assignee_person_id=(
-                    params.get("assignee_person_id")
-                    if isinstance(params.get("assignee_person_id"), str)
-                    else None
-                ),
                 project_id=params.get("project_id") if isinstance(params.get("project_id"), str) else None,
+                **optional_updates,
             )
 
         def _tasks_complete(params: dict) -> dict:
@@ -2974,6 +2994,48 @@ class HavenWebServer(ThreadingHTTPServer):
                 provider_id=params.get("provider_id"), enabled=bool(params.get("enabled", True))
             )
 
+        def _contacts_create(params: dict) -> dict:
+            return self.people_service.create(
+                display_name=params.get("display_name", params.get("name")),
+                given_name=params.get("given_name"),
+                family_name=params.get("family_name"),
+                nicknames=params.get("nicknames", ()),
+                emails=params.get("emails", ()),
+                phones=params.get("phones", ()),
+                organization=params.get("organization"),
+                title=params.get("title"),
+                urls=params.get("urls", ()),
+                birthday=params.get("birthday"),
+            )
+
+        def _contacts_followup(params: dict) -> dict:
+            due_at = params.get("due_at")
+            try:
+                if due_at is None and isinstance(params.get("weekday"), str):
+                    due_at = next_weekday(
+                        params["weekday"],
+                        now=(self._director_clock or (lambda: datetime.now(timezone.utc)))(),
+                    )
+                elif isinstance(due_at, str):
+                    due_at = datetime.fromisoformat(due_at)
+            except ValueError as exc:
+                return {"ok": False, "error": "request_invalid", "message": str(exc)}
+            if "body" in params:
+                return self.people_service.save_follow_up(
+                    person_id=params.get("person_id"),
+                    body=params.get("body"),
+                    title=params.get("title"),
+                    due_at=due_at,
+                    approved=params.get("approved") is True,
+                )
+            return self.people_service.suggest_follow_up(
+                person_id=params.get("person_id"),
+                title=params.get("title"),
+                due_at=due_at,
+                note_id=params.get("note_id"),
+                detail=params.get("detail") if isinstance(params.get("detail"), str) else "",
+            )
+
         # External Agent transport entry point (Build/Ship/Shape WP2/WP3):
         # the one method a transport adapter (the native MCP host in
         # Haven.Desktop, any future transport) calls per tool invocation.
@@ -3094,6 +3156,25 @@ class HavenWebServer(ThreadingHTTPServer):
                 "people.add": _people_add,
                 "people.update": _people_update,
                 "people.remove": lambda params: self.setup.remove_person(person_id=params.get("person_id")),
+                "people.contacts.list": lambda _params: self.people_service.list(),
+                "people.contacts.get": lambda params: self.people_service.get(params.get("person_id")),
+                "people.contacts.find": lambda params: self.people_service.find(params.get("name")),
+                "people.contacts.ask": lambda params: self.people_service.ask(params.get("name")),
+                "people.contacts.create": _contacts_create,
+                "people.contacts.import_vcards": lambda params: self.people_service.import_vcards(
+                    params.get("vcard")
+                ),
+                "people.contacts.export_vcards": lambda params: self.people_service.export_vcards(
+                    params.get("person_ids")
+                ),
+                "people.contacts.notes.save": lambda params: self.people_service.save_note(
+                    person_id=params.get("person_id"), body=params.get("body"),
+                    approved=params.get("approved") is True,
+                ),
+                "people.contacts.household.link": lambda params: self.people_service.link_household_member(
+                    person_id=params.get("person_id"), household_person_id=params.get("household_person_id")
+                ),
+                "people.contacts.followups.suggest": _contacts_followup,
                 "contexts.list": _contexts_list,
                 "contexts.add": _contexts_add,
                 "contexts.update": _contexts_update,
@@ -3259,6 +3340,19 @@ class HavenWebServer(ThreadingHTTPServer):
         self.decisions = self.local_workflows.decisions
         self.director.set_decision_context_provider(self.local_workflows.agent_context)
 
+    def _bind_people(self, data_dir: Path) -> None:
+        self.people_store = PeopleStore(data_dir / "contacts.db")
+        self.people_service = PeopleService(
+            self.people_store,
+            tasks=self.tasks_service,
+            scope_id=lambda: self.identity.personal_scope_id,
+            visible_scopes=lambda: self.identity.visible_scope_ids(),
+            principal_id=lambda: self.identity.principal_id,
+            household_members=lambda: self.setup.household.people,
+            clock=self._director_clock or (lambda: datetime.now(timezone.utc)),
+        )
+        self.director.set_people_query_provider(self.people_service.answer_query)
+
     def paired_principal(self, principal_id):
         """Resolve a deliberately bound installed owner without inferring identity.
 
@@ -3401,6 +3495,7 @@ class HavenWebServer(ThreadingHTTPServer):
             event_listener=self.task_automation_events.changed,
         )
         self.knowledge.set_mutation_listener(self._sync_listener)
+        self._bind_people(data_dir)
         self.windows_provider = WindowObservationProvider(
             resource_store=self.resources,
             scope_id=self.identity.personal_scope_id,
@@ -3776,7 +3871,9 @@ class _Handler(BaseHTTPRequestHandler):
         another scope.
         """
 
-        requested = params.get(key, [])
+        requested = params.get(key)
+        if requested is None:
+            return self.server.identity.visible_scope_ids()
         if not isinstance(requested, list) or any(
             not isinstance(scope_id, str) or not scope_id.strip() for scope_id in requested
         ):
@@ -3792,7 +3889,7 @@ class _Handler(BaseHTTPRequestHandler):
                 },
             )
             return None
-        return visible
+        return tuple(requested)
 
     def _claim_is_visible(self, claim) -> bool:
         return claim.scope_id in set(self.server.identity.visible_scope_ids())
@@ -3950,6 +4047,17 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(200, self.computer_actions.history())
         elif path == "/api/rooms":
             self._send_json(200, {"ok": True, "rooms": self.director.state()["rooms"]})
+        elif path in ("/api/contacts", "/api/contacts/search", "/api/contacts/ask", "/api/contacts/export"):
+            query = parse_qs(urlsplit(self.path).query)
+            if path == "/api/contacts/export":
+                method = "people.contacts.export_vcards"
+            elif path == "/api/contacts/ask":
+                method = "people.contacts.ask"
+            elif path == "/api/contacts/search" or "name" in query:
+                method = "people.contacts.find"
+            else:
+                method = "people.contacts.list"
+            self._call_people(method, {key: values[0] for key, values in query.items()})
         elif path == "/api/people":
             self._send_json(200, self._people_payload())
         elif path == "/api/contexts":
@@ -4099,6 +4207,19 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             state = self.director.chat(text, body.get("focus"))
             self._send_json(200, {"ok": True, "state": state})
+            return
+        contact_methods = {
+            "/api/contacts": "people.contacts.create",
+            "/api/contacts/import": "people.contacts.import_vcards",
+            "/api/contacts/notes": "people.contacts.notes.save",
+            "/api/contacts/link": "people.contacts.household.link",
+            "/api/contacts/follow-ups": "people.contacts.followups.suggest",
+        }
+        if path in contact_methods:
+            body = self._read_json()
+            if body is None:
+                return
+            self._call_people(contact_methods[path], body)
             return
         if path == "/api/rooms" or path == "/api/people" or path == "/api/contexts" or path == "/api/automations":
             body = self._read_json()
@@ -4700,6 +4821,17 @@ class _Handler(BaseHTTPRequestHandler):
                 return
         self._call_external_agents("external_agents.audit", params)
 
+    def _call_people(self, method: str, params: dict) -> None:
+        request_id = current_correlation() or new_correlation_id()
+        response = self.server.build_ipc_dispatcher()(request_message(request_id, method, params))
+        result = response.get("result", {})
+        if response.get("ok") and result.get("ok"):
+            self._send_json(200, result)
+        elif response.get("ok"):
+            self._send_json(400, result)
+        else:
+            self._send_json(400, {"ok": False, "error": response.get("error", "request failed")})
+
     def _call_resource_automations(self, method: str, params: dict) -> None:
         """Serve the shared resource-automation IPC handler over HTTP.
 
@@ -5181,6 +5313,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not text:
             self._send_json(200, {"ok": False, "error": "a non-empty 'q' query parameter is required"})
             return
+        principal = self.server.identity.current_principal()
         scope_ids = self._visible_scope_ids(params, key="scope")
         if scope_ids is None:
             return
@@ -5200,31 +5333,33 @@ class _Handler(BaseHTTPRequestHandler):
             include_stale=include_stale,
         )
         hits = self.search.search(query)
-        self._send_json(
-            200,
-            {
-                "ok": True,
-                "hits": [
-                    {
-                        "resource_id": hit.resource_id,
-                        "score": hit.score,
-                        "reason": hit.reason,
-                        "matched_refs": list(hit.matched_refs),
-                        "resource": (
-                            resource_record_to_dict(resource)
-                            if (resource := self.server.resources.get(hit.resource_id)) is not None
-                            else None
-                        ),
-                        "matched_claims": [
-                            self._claim_payload(claim)
-                            for ref in hit.matched_refs
-                            if (claim := self.server.claims.get(ref)) is not None
-                        ],
-                    }
-                    for hit in hits
-                ],
-            },
-        )
+        payload = {
+            "ok": True,
+            "hits": [
+                {
+                    "resource_id": hit.resource_id,
+                    "score": hit.score,
+                    "reason": hit.reason,
+                    "matched_refs": list(hit.matched_refs),
+                    "resource": (
+                        resource_record_to_dict(resource)
+                        if (resource := self.server.resources.get(hit.resource_id)) is not None
+                        else None
+                    ),
+                    "matched_claims": [
+                        self._claim_payload(claim)
+                        for ref in hit.matched_refs
+                        if (claim := self.server.claims.get(ref)) is not None
+                    ],
+                }
+                for hit in hits
+            ],
+        }
+        if (self.server.identity.current_principal() != principal
+                or not set(scope_ids) <= set(self.server.identity.visible_scope_ids())):
+            self._send_json(403, {"ok": False, "error": "authorization changed during search"})
+            return
+        self._send_json(200, payload)
 
     def _claim_payload(self, claim, *, detail: bool = False) -> dict:
         payload = claim_to_dict(claim)

@@ -94,8 +94,9 @@ class ContextAssembler:
         principal = self._identity.current_principal()
         if request.principal_id is not None and request.principal_id != principal.actor_id:
             raise ContextAssemblyError("principal is not the authenticated local principal")
-        now = require_aware_utc(request.as_of or self._clock(), name="assembly time")
-        visible_scopes = tuple(self._identity.visible_scope_ids(now=now))
+        authorization_time = require_aware_utc(self._clock(), name="authorization time")
+        now = require_aware_utc(request.as_of or authorization_time, name="assembly time")
+        visible_scopes = tuple(self._identity.visible_scope_ids(now=authorization_time))
         if not visible_scopes:
             # An empty membership set is a valid, safe result, not a reason to
             # search all stores.  The principal still gets a bundle with no
@@ -104,12 +105,14 @@ class ContextAssembler:
             return ContextBundle(
                 query_id=f"context:{uuid4()}",
                 principal_id=principal.actor_id,
-                created_at=now,
+                created_at=authorization_time,
                 slices=(),
                 unavailable_domains=tuple(domains),
                 filter_policy_version="context-1",
+                as_of=request.as_of,
             )
 
+        cutoff = min(now, authorization_time)
         domains = self._requested_domains(request)
         candidates: list[_Candidate] = []
         unavailable: list[str] = [domain for domain in domains if domain not in _KNOWN_DOMAINS]
@@ -117,19 +120,19 @@ class ContextAssembler:
             if self._projects is None:
                 unavailable.append("projects")
             else:
-                candidates.extend(self._projects_candidates(request, visible_scopes))
+                candidates.extend(self._projects_candidates(request, visible_scopes, cutoff=cutoff))
         if "tasks" in domains:
             if self._tasks is None:
                 unavailable.append("tasks")
             else:
-                candidates.extend(self._tasks_candidates(request, visible_scopes))
+                candidates.extend(self._tasks_candidates(request, visible_scopes, cutoff=cutoff))
         if "resources" in domains:
-            candidates.extend(self._resource_candidates(request, visible_scopes))
+            candidates.extend(self._resource_candidates(request, visible_scopes, cutoff=cutoff))
         if "claims" in domains:
             if self._claims is None:
                 unavailable.append("claims")
             else:
-                candidates.extend(self._claim_candidates(request, visible_scopes, now=now))
+                candidates.extend(self._claim_candidates(request, visible_scopes, now=now, cutoff=cutoff))
 
         # A stable tie-breaker makes the bundle reproducible and keeps model
         # routing/evaluation from depending on SQLite row order.
@@ -146,14 +149,21 @@ class ContextAssembler:
             slices.append(item)
             used_chars += cost
 
+        current_principal = self._identity.current_principal()
+        current_scopes = set(self._identity.visible_scope_ids(now=require_aware_utc(
+            self._clock(), name="authorization time")))
+        if current_principal != principal or not set(visible_scopes) <= current_scopes:
+            raise ContextAssemblyError("authorization changed during context assembly")
+
         return ContextBundle(
             query_id=f"context:{uuid4()}",
             principal_id=principal.actor_id,
-            created_at=now,
+            created_at=authorization_time,
             slices=tuple(slices),
             unavailable_domains=tuple(sorted(set(unavailable))),
             truncated=truncated,
             filter_policy_version="context-1",
+            as_of=request.as_of,
         )
 
     @staticmethod
@@ -164,7 +174,7 @@ class ContextAssembler:
         # ignored; this prevents a caller from believing a connector ran.
         return tuple(dict.fromkeys(request.domain_hints))
 
-    def _projects_candidates(self, request: ContextRequest, scopes: tuple[str, ...]) -> list[_Candidate]:
+    def _projects_candidates(self, request: ContextRequest, scopes: tuple[str, ...], *, cutoff: datetime) -> list[_Candidate]:
         assert self._projects is not None
         result: list[_Candidate] = []
         for record in self._projects.list_visible(scopes):
@@ -181,11 +191,10 @@ class ContextAssembler:
                         title=record.title,
                         excerpt=_excerpt(record.description or record.status, limit=request.max_excerpt_chars),
                         evidence_kind=EvidenceKind.OBSERVED,
-                        freshness=Freshness.FRESH,
+                        freshness=Freshness.UNKNOWN if record.updated_at > cutoff else Freshness.FRESH,
                         source_refs=(f"project:{record.project_id}",),
                         source_revision=record.revision,
-                        observed_at=record.updated_at,
-                        confidence=1.0,
+                        recorded_at=record.updated_at,
                         ranking_reason=reason,
                     ),
                     score=score,
@@ -193,7 +202,7 @@ class ContextAssembler:
             )
         return result
 
-    def _tasks_candidates(self, request: ContextRequest, scopes: tuple[str, ...]) -> list[_Candidate]:
+    def _tasks_candidates(self, request: ContextRequest, scopes: tuple[str, ...], *, cutoff: datetime) -> list[_Candidate]:
         assert self._tasks is not None
         result: list[_Candidate] = []
         for record in self._tasks.list_visible(scopes):
@@ -213,11 +222,11 @@ class ContextAssembler:
                         title=record.title,
                         excerpt=_excerpt(record.detail or record.state, limit=request.max_excerpt_chars),
                         evidence_kind=EvidenceKind.OBSERVED,
-                        freshness=Freshness.FRESH,
+                        freshness=Freshness.UNKNOWN if record.updated_at > cutoff else Freshness.FRESH,
                         source_refs=source_refs,
                         source_revision=record.revision,
-                        observed_at=record.updated_at,
-                        confidence=1.0,
+                        recorded_at=record.updated_at,
+                        task_state=record.state,
                         ranking_reason=reason,
                     ),
                     score=score,
@@ -225,7 +234,7 @@ class ContextAssembler:
             )
         return result
 
-    def _resource_candidates(self, request: ContextRequest, scopes: tuple[str, ...]) -> list[_Candidate]:
+    def _resource_candidates(self, request: ContextRequest, scopes: tuple[str, ...], *, cutoff: datetime) -> list[_Candidate]:
         result: list[_Candidate] = []
         if self._search is not None:
             hits = self._search.search(
@@ -239,7 +248,7 @@ class ContextAssembler:
             for hit in hits:
                 record = self._resources.get(hit.resource_id)
                 if record is not None and record.scope_id in scopes and (request.include_stale or not record.stale):
-                    result.append(self._resource_candidate(record, hit.score, hit.reason, request))
+                    result.append(self._resource_candidate(record, hit.score, hit.reason, request, cutoff=cutoff))
             return result
         for record in self._resources.list_all():
             if record.scope_id not in scopes:
@@ -249,11 +258,11 @@ class ContextAssembler:
             match = _match_score(request.query, record.title, *(str(value) for _, value in record.metadata))
             if match is not None:
                 score, reason = match
-                result.append(self._resource_candidate(record, score, reason, request))
+                result.append(self._resource_candidate(record, score, reason, request, cutoff=cutoff))
         return result
 
     def _resource_candidate(
-        self, record: ResourceRecord, score: float, reason: str, request: ContextRequest
+        self, record: ResourceRecord, score: float, reason: str, request: ContextRequest, *, cutoff: datetime
     ) -> _Candidate:
         stale = bool(record.stale)
         return _Candidate(
@@ -264,17 +273,16 @@ class ContextAssembler:
                 title=record.title,
                 excerpt=_excerpt(record.locator or record.resource_type, limit=request.max_excerpt_chars),
                 evidence_kind=EvidenceKind.OBSERVED,
-                freshness=Freshness.STALE if stale else Freshness.FRESH,
+                freshness=Freshness.STALE if stale else Freshness.UNKNOWN if record.observed_at > cutoff else Freshness.FRESH,
                 source_refs=(record.resource_id,),
                 observed_at=record.observed_at,
-                confidence=None if stale else 1.0,
                 ranking_reason=reason,
             ),
             score=score,
         )
 
     def _claim_candidates(
-        self, request: ContextRequest, scopes: tuple[str, ...], *, now: datetime
+        self, request: ContextRequest, scopes: tuple[str, ...], *, now: datetime, cutoff: datetime
     ) -> list[_Candidate]:
         assert self._claims is not None
         result: list[_Candidate] = []
@@ -288,6 +296,14 @@ class ContextAssembler:
             freshness = Freshness.STALE if stale else Freshness.FRESH
             if claim.state is ClaimState.UNAVAILABLE:
                 freshness = Freshness.UNAVAILABLE
+            elif freshness is Freshness.FRESH and (
+                claim.created_at > cutoff or any(
+                    (source := self._resources.get(ref)) is None
+                    or source.scope_id not in scopes or source.stale or source.observed_at > cutoff
+                    for ref in claim.source_refs
+                )
+            ):
+                freshness = Freshness.UNKNOWN
             reason = "matched disputed knowledge claim" if claim.state is ClaimState.DISPUTED else "matched admitted claim"
             result.append(
                 _Candidate(
@@ -304,7 +320,7 @@ class ContextAssembler:
                         evidence_kind=EvidenceKind.ADMITTED_CLAIM,
                         freshness=freshness,
                         source_refs=self._safe_source_refs(claim.source_refs, scopes),
-                        observed_at=claim.created_at,
+                        recorded_at=claim.created_at,
                         confidence=None if freshness in (Freshness.STALE, Freshness.UNAVAILABLE) else claim.confidence,
                         ranking_reason=reason,
                         claim_state=claim.state.value,

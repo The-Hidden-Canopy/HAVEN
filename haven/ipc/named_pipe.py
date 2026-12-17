@@ -108,6 +108,11 @@ if os.name == "nt":
     _KERNEL32.PeekNamedPipe.restype = wintypes.BOOL
     _KERNEL32.CloseHandle.argtypes = [wintypes.HANDLE]
     _KERNEL32.CloseHandle.restype = wintypes.BOOL
+else:
+    # In-process event publication is platform independent; exposing the
+    # binding sentinel allows that module to import on non-Windows hosts.
+    # Named-pipe construction remains explicitly Windows-only.
+    _KERNEL32 = None
 
 
 def _require_windows() -> None:

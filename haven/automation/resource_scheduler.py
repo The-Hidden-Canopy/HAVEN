@@ -72,7 +72,7 @@ from datetime import date, datetime, time, timedelta
 import math
 from typing import Any, Callable, Iterable, Mapping
 
-from ..core.domain import RuleStatus
+from ..core.domain import NO_DECLARED_OWNER_ACTOR_ID, RuleStatus
 from ..core.time import require_aware_utc
 from .deadlines import AutomationDeadline
 from .events import AutomationEvent
@@ -326,6 +326,7 @@ class ResourceScheduleStatus:
     next_run_at: str | None
     last_fired_at: str | None
     last_outcome: str | None
+    review_required: bool = False
 
 
 class ResourceActionScheduler:
@@ -390,6 +391,10 @@ class ResourceActionScheduler:
     def _rule_is_in_scope(self, rule: AutomationRule) -> bool:
         return rule.spec.household_id == self._household_id
 
+    @staticmethod
+    def _requires_owner_review(rule: AutomationRule) -> bool:
+        return rule.status == RuleStatus.APPROVED and rule.approved_by == NO_DECLARED_OWNER_ACTOR_ID
+
     # -- due computation ------------------------------------------------------
 
     def due_rules(self, rules: Iterable[AutomationRule], *, now: datetime) -> list[AutomationRule]:
@@ -398,7 +403,7 @@ class ResourceActionScheduler:
         for rule in rules:
             if not self._rule_is_in_scope(rule):
                 continue
-            if rule.status != RuleStatus.APPROVED or not rule.enabled:
+            if rule.status != RuleStatus.APPROVED or not rule.enabled or self._requires_owner_review(rule):
                 continue
             if rule.spec.trigger.kind != TriggerKind.TIME:
                 continue
@@ -442,7 +447,7 @@ class ResourceActionScheduler:
             for rule in rules:
                 if not self._rule_is_in_scope(rule):
                     continue
-                if rule.status != RuleStatus.APPROVED or not rule.enabled:
+                if rule.status != RuleStatus.APPROVED or not rule.enabled or self._requires_owner_review(rule):
                     continue
                 matched, offset = _deadline_trigger_matches(rule, deadline)
                 if not matched or deadline.fire_at(offset) > now:
@@ -599,7 +604,7 @@ class ResourceActionScheduler:
             for rule in rules:
                 if not self._rule_is_in_scope(rule):
                     continue
-                if rule.status != RuleStatus.APPROVED or not rule.enabled:
+                if rule.status != RuleStatus.APPROVED or not rule.enabled or self._requires_owner_review(rule):
                     continue
                 dedup_key = (rule.rule_id, event.event_id)
                 if dedup_key in self._processed_events:
@@ -658,7 +663,8 @@ class ResourceActionScheduler:
         `None` for a non-TIME or malformed trigger -- there is nothing to
         project."""
 
-        if not self._rule_is_in_scope(rule) or rule.spec.trigger.kind != TriggerKind.TIME:
+        if (not self._rule_is_in_scope(rule) or self._requires_owner_review(rule)
+                or rule.spec.trigger.kind != TriggerKind.TIME):
             return None
         try:
             window = _schedule_trigger_from(rule.spec.trigger)
@@ -704,7 +710,9 @@ class ResourceActionScheduler:
             kind = rule.spec.trigger.kind
             if kind not in tuple(TriggerKind):
                 continue
-            if kind == TriggerKind.TIME:
+            if self._requires_owner_review(rule):
+                nxt = None
+            elif kind == TriggerKind.TIME:
                 nxt = self.next_run(rule, after=now)
             elif kind == TriggerKind.DEADLINE:
                 future: list[datetime] = []
@@ -731,6 +739,7 @@ class ResourceActionScheduler:
                     next_run_at=nxt.isoformat() if nxt is not None else None,
                     last_fired_at=last.isoformat() if last is not None else None,
                     last_outcome=self._last_outcome.get(rule.rule_id),
+                    review_required=self._requires_owner_review(rule),
                 )
             )
         return rows

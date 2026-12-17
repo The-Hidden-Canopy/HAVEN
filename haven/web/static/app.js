@@ -2142,7 +2142,7 @@ function renderSetupComputerAccess(container) {
   form.className = 'setup-provider-form';
   const input = document.createElement('input');
   input.type = 'text';
-  input.placeholder = 'folder path, e.g. C:\\Users\\you\\Documents';
+  input.placeholder = 'folder path, e.g. C:/Users/you/Documents';
   input.autocomplete = 'off';
   input.spellcheck = false;
   const addBtn = document.createElement('button');
@@ -2598,7 +2598,7 @@ async function openAuthoringDialog(kind, record) {
       'resource-authoring-resource', 'text', '', 'current resource id when the action names one'
     ));
     const parameters = authoringField(form, 'Action parameters (JSON object, optional)', authoringTextarea(
-      'resource-automation-parameters', '{}', '{"destination":"C:\\briefs"}'
+      'resource-automation-parameters', '{}', '{"destination":"/briefs"}'
     ));
     const note = document.createElement('p');
     note.className = 'authoring-inline-note muted';
@@ -4665,6 +4665,8 @@ function renderResourceAutomations() {
     const status = typeof rule.status === 'string' ? rule.status : 'unknown';
     const ruleId = typeof rule.rule_id === 'string' ? rule.rule_id : '';
     const operational = scheduler.find((row) => row && row.rule_id === ruleId) || {};
+    const reviewRequired = operational.review_required === true;
+    const reviewUnavailable = status === 'approved' && typeof operational.review_required !== 'boolean';
     const row = document.createElement('div');
     row.className = 'feed-row automation-row resource-automation-row';
 
@@ -4675,8 +4677,9 @@ function renderResourceAutomations() {
     row.appendChild(type);
 
     const badge = document.createElement('span');
-    badge.className = 'auto-badge ' + status;
-    badge.textContent = status.toUpperCase();
+    badge.className = 'auto-badge ' + (reviewRequired || reviewUnavailable ? 'proposed' : status);
+    badge.textContent = reviewRequired ? 'REVIEW REQUIRED'
+      : reviewUnavailable ? 'REVIEW STATUS UNAVAILABLE' : status.toUpperCase();
     row.appendChild(badge);
 
     const text = document.createElement('span');
@@ -4688,7 +4691,10 @@ function renderResourceAutomations() {
     meta.className = 'feed-target';
     const triggerKind = trigger.kind || 'unknown trigger';
     const outcome = operational.last_outcome ? ' · last ' + operational.last_outcome : '';
-    meta.textContent = triggerKind + (rule.enabled === false ? ' · paused' : '') + outcome;
+    meta.textContent = reviewRequired
+      ? triggerKind + ' · cannot run; revoke and create a new rule for owner approval' + outcome
+      : reviewUnavailable ? triggerKind + ' · could not verify review status' + outcome
+      : triggerKind + (rule.enabled === false ? ' · paused' : '') + outcome;
     row.appendChild(meta);
 
     const actions = document.createElement('span');
@@ -4701,7 +4707,7 @@ function renderResourceAutomations() {
         ));
       }, 'btn-approve'));
     }
-    if (status === 'approved') {
+    if (status === 'approved' && !reviewRequired && !reviewUnavailable) {
       actions.appendChild(authoringButton(rule.enabled === false ? 'Enable' : 'Pause', async () => {
         await applyResourceAutomationResponse(await postJSONDetailed(
           '/api/resource-automations/' + encodeURIComponent(ruleId) + '/enable',

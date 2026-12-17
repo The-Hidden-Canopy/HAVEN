@@ -12,6 +12,7 @@ from datetime import datetime
 from enum import Enum
 
 from haven.core.time import require_aware_utc
+from haven.domains.tasks.models import TASK_STATES
 
 
 def _require_text(value: str, *, name: str) -> str:
@@ -86,6 +87,8 @@ class EvidenceSlice:
     confidence: float | None = None
     ranking_reason: str = ""
     claim_state: str | None = None
+    task_state: str | None = None
+    recorded_at: datetime | None = None
 
     def __post_init__(self) -> None:
         for field_name in ("ref", "scope_id", "domain", "title"):
@@ -105,6 +108,8 @@ class EvidenceSlice:
             raise ValueError("source_revision must be a non-negative integer or None")
         if self.observed_at is not None:
             object.__setattr__(self, "observed_at", require_aware_utc(self.observed_at, name="observed_at"))
+        if self.recorded_at is not None:
+            object.__setattr__(self, "recorded_at", require_aware_utc(self.recorded_at, name="recorded_at"))
         if self.confidence is not None and (
             not isinstance(self.confidence, (int, float))
             or isinstance(self.confidence, bool)
@@ -117,6 +122,8 @@ class EvidenceSlice:
             "observed", "reported", "inferred", "corroborated", "disputed", "stale", "unavailable"
         }:
             raise ValueError("claim_state must be a known belief state")
+        if self.task_state is not None and self.task_state not in TASK_STATES:
+            raise ValueError("task_state must be a known task state")
 
 
 @dataclass(frozen=True)
@@ -130,11 +137,14 @@ class ContextBundle:
     unavailable_domains: tuple[str, ...] = ()
     truncated: bool = False
     filter_policy_version: str = "context-1"
+    as_of: datetime | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "query_id", _require_text(self.query_id, name="query_id"))
         object.__setattr__(self, "principal_id", _require_text(self.principal_id, name="principal_id"))
         object.__setattr__(self, "created_at", require_aware_utc(self.created_at, name="created_at"))
+        if self.as_of is not None:
+            object.__setattr__(self, "as_of", require_aware_utc(self.as_of, name="as_of"))
         object.__setattr__(self, "slices", tuple(self.slices))
         object.__setattr__(self, "unavailable_domains", tuple(self.unavailable_domains))
         if any(not isinstance(domain, str) or not domain.strip() for domain in self.unavailable_domains):

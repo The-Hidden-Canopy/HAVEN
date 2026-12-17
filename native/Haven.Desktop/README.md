@@ -60,7 +60,7 @@ dotnet build native\Haven.Desktop\Haven.Desktop.csproj --configuration Debug -p:
 ```
 
 For the private, user-launchable Windows bundle, use
-[`docs/private-windows-build.md`](../../docs/private-windows-build.md). That
+[`docs/private-windows-build.md`](/docs/private-windows-build.md). That
 path publishes the native client self-contained and pairs it with a separate
 windowless launcher; the Python Core remains the authority and household data
 remains in the user's data directory.

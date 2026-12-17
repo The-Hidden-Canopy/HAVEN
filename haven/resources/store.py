@@ -211,8 +211,8 @@ class ResourceStore:
         those resources must stop appearing as current search results right
         away, not only once the next scan reconciles them. A locator counts
         as "under" `root` only when the next character is a path separator
-        (`/` or `\\`), so revoking `C:\\Docs` does not also stale
-        `C:\\Docs2\\...`; both separators are accepted since a `locator` is
+        (`/` or `\\`), so revoking `<drive>:\\Docs` does not also stale
+        `<drive>:\\Docs2\\...`; both separators are accepted since a `locator` is
         an opaque string this store never otherwise parses.
         """
 

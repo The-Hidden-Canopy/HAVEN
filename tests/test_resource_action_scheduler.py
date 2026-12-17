@@ -636,6 +636,29 @@ def test_a_matching_event_dispatches_the_rule():
     assert len(results) == 1
 
 
+def test_legacy_placeholder_approvals_are_not_dispatched_for_any_trigger():
+    calls = []
+    scheduler = ResourceActionScheduler(
+        household_id="household-a",
+        dispatch={"computer": _recording_dispatch(calls, respond={"ok": True, "success": True})},
+    )
+    placeholder = Principal(actor_id="no_owner_declared", household_id="household-a", role_tier=RoleTier.OWNER)
+
+    def legacy(spec, rule_id):
+        return approve(propose(spec, rule_id=rule_id), principal=placeholder, justification="legacy fixture",
+                       now=NOW, event_sink=lambda _: None).rule
+
+    time_rule = legacy(_spec(), "legacy-time")
+    deadline_rule = legacy(_deadline_spec(), "legacy-deadline")
+    event_rule = legacy(_event_spec(), "legacy-event")
+    assert scheduler.tick(rules=[time_rule, deadline_rule], deadlines=[_deadline()], now=NOW) == []
+    assert scheduler.handle_events(rules=[event_rule], events=[_event()], now=NOW) == []
+    assert calls == []
+    rows = scheduler.status([time_rule, deadline_rule, event_rule], now=NOW, deadlines=[_deadline()])
+    assert len(rows) == 3 and all(row.review_required for row in rows)
+    assert all(not row.due_now and row.next_run_at is None for row in rows)
+
+
 def test_a_different_event_name_does_not_match():
     scheduler = ResourceActionScheduler(household_id="household-a", dispatch={"computer": lambda **_: {"ok": True, "success": True}})
     rule = _approved_rule(_event_spec(event_name="file.created"))

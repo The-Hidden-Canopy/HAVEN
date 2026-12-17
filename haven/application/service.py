@@ -8,6 +8,7 @@ call; the services intersect, never widen.
 
 from __future__ import annotations
 
+from calendar import monthrange
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -33,6 +34,7 @@ from haven.resources.models import ResourceRecord
 from haven.resources.store import ResourceStore
 
 _DEFAULT_CLOCK = lambda: datetime.now(timezone.utc)  # noqa: E731
+_UNSET = object()
 
 
 def _fail(reason: str) -> dict:
@@ -354,8 +356,10 @@ class TaskService:
                     for record in live
                     if record.due_at is not None and record.due_at > _end_of_day(now)
                 )
-            else:  # someday
+            elif view == "someday":
                 records = tuple(record for record in live if record.due_at is None)
+            else:  # all
+                records = live
         return {"ok": True, "tasks": [self._wire(record, visible) for record in records]}
 
     def automation_deadlines(
@@ -430,6 +434,8 @@ class TaskService:
             return _fail("the target scope is not visible to this principal")
         if not isinstance(title, str) or not title.strip():
             return _fail("a non-empty 'title' is required")
+        if state in TERMINAL_STATES:
+            return _fail("create a nonterminal task before completing or cancelling it")
         project_error = self._check_project(visible, scope_id, project_id)
         if project_error is not None:
             return project_error
@@ -451,13 +457,14 @@ class TaskService:
                 priority=priority,
                 due_at=due_at,
                 recurrence=recurrence,
+                recurrence_anchor_day=due_at.day if recurrence == "monthly" and due_at is not None else None,
                 assignee_person_id=assignee_person_id,
                 dependency_ids=dependency_ids,
                 source_refs=source_refs,
             )
             # Model-derived next steps stay PROPOSED until accepted; a task
             # with unmet dependencies starts BLOCKED.
-            if any(not dependency.is_terminal for dependency in dependencies):
+            if state != PROPOSED and any(not dependency.is_terminal for dependency in dependencies):
                 record = replace(record, state=BLOCKED)
         except ValueError as exc:
             return _fail(str(exc))
@@ -478,8 +485,8 @@ class TaskService:
         detail: str | None = None,
         state: str | None = None,
         priority: str | None = None,
-        due_at: datetime | None = None,
-        assignee_person_id: str | None = None,
+        due_at: datetime | None | object = _UNSET,
+        assignee_person_id: str | None | object = _UNSET,
         project_id: str | None = None,
     ) -> dict:
         record = self._visible_record(visible, task_id)
@@ -489,6 +496,13 @@ class TaskService:
             return _stale(record.revision, expected_revision)
         if record.is_terminal:
             return _fail("terminal tasks are immutable; create a new task instead")
+        if (assignee_person_id is not _UNSET and assignee_person_id is not None
+                and (not isinstance(assignee_person_id, str) or not assignee_person_id.strip())):
+            return _fail("assignee_person_id must be a non-empty string or null")
+        if due_at is not _UNSET and due_at is not None and not isinstance(due_at, datetime):
+            return _fail("due_at must be a timezone-aware datetime or null")
+        if record.state == PROPOSED and state == BLOCKED:
+            return _fail("accept the proposed task using the open transition")
         if state is not None and state != record.state:
             allowed = TASK_TRANSITIONS.get(record.state, frozenset())
             if state not in allowed:
@@ -499,16 +513,28 @@ class TaskService:
             project_error = self._check_project(visible, record.scope_id, project_id)
             if project_error is not None:
                 return project_error
+        next_state = record.state if state is None else state
+        if record.state == PROPOSED and state == OPEN and any(
+            (dependency := self._store.get(dependency_id)) is not None and not dependency.is_terminal
+            for dependency_id in record.dependency_ids
+        ):
+            next_state = BLOCKED
+        anchor_day = record.recurrence_anchor_day
+        same_due = (due_at is not _UNSET and due_at is not None and record.due_at is not None
+                    and due_at.isoformat() == record.due_at.isoformat())
+        if due_at is not _UNSET and not same_due:
+            anchor_day = due_at.day if record.recurrence == "monthly" and due_at is not None else None
         try:
             updated = replace(
                 record,
                 title=record.title if title is None else title.strip(),
                 detail=record.detail if detail is None else detail.strip(),
-                state=record.state if state is None else state,
+                state=next_state,
                 priority=record.priority if priority is None else priority,
-                due_at=record.due_at if due_at is None else due_at,
+                due_at=record.due_at if due_at is _UNSET else due_at,
+                recurrence_anchor_day=anchor_day,
                 assignee_person_id=(
-                    record.assignee_person_id if assignee_person_id is None else assignee_person_id
+                    record.assignee_person_id if assignee_person_id is _UNSET else assignee_person_id
                 ),
                 project_id=record.project_id if project_id is None else project_id,
                 updated_at=self._clock(),
@@ -544,6 +570,11 @@ class TaskService:
             return _stale(record.revision, expected_revision)
         if record.is_terminal:
             return _fail("task is already terminal")
+        if record.state == PROPOSED:
+            return _fail("accept the proposed task before completing it")
+        if (record.recurrence == "monthly" and record.due_at is not None
+                and record.due_at.year == 9999 and record.due_at.month == 12):
+            return _fail("monthly recurrence exceeds the supported calendar range")
         if any(
             (dependency := self._store.get(dependency_id)) is not None
             and not dependency.is_terminal
@@ -591,7 +622,7 @@ class TaskService:
         updated = replace(
             record,
             dependency_ids=record.dependency_ids + (depends_on_task_id,),
-            state=BLOCKED if not dependency.is_terminal else record.state,
+            state=BLOCKED if record.state != PROPOSED and not dependency.is_terminal else record.state,
             updated_at=self._clock(),
             revision=record.revision + 1,
         )
@@ -664,6 +695,8 @@ class TaskService:
         return woken
 
     def _recompute_one(self, record, woken: list) -> None:
+        if record.state == PROPOSED:
+            return
         blocked = any(
             (dependency := self._store.get(dependency_id)) is not None
             and not dependency.is_terminal
@@ -778,9 +811,10 @@ class TaskService:
             completed.recurrence
         )
         if completed.recurrence == "monthly":
-            due = completed.due_at + timedelta(days=28)
-            while due.month == completed.due_at.month:
-                due += timedelta(days=1)
+            year = completed.due_at.year + (completed.due_at.month == 12)
+            month = completed.due_at.month % 12 + 1
+            anchor = completed.recurrence_anchor_day or completed.due_at.day
+            due = completed.due_at.replace(year=year, month=month, day=min(anchor, monthrange(year, month)[1]))
         elif delta is not None:
             due = completed.due_at + delta
         else:
@@ -799,11 +833,15 @@ class TaskService:
             priority=completed.priority,
             due_at=due,
             recurrence=completed.recurrence,
+            recurrence_anchor_day=(completed.recurrence_anchor_day or completed.due_at.day)
+                if completed.recurrence == "monthly" else None,
             assignee_person_id=completed.assignee_person_id,
             source_refs=(f"task:{completed.task_id}",),
         )
         self._store.save(occurrence)
         self._project(occurrence)
+        self._emit_task_event(None, occurrence)
+        self._emit("task", occurrence)
         return self._wire(occurrence, visible)
 
 

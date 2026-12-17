@@ -40,6 +40,7 @@ _FIXED_NAMES = (
     "identity.json",
     "projects.db",
     "tasks.db",
+    "contacts.db",
     "decisions.db",
     "features.json",
     "goals.db",

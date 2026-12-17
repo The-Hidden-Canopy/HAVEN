@@ -39,6 +39,8 @@ def _spec(*, household_id: str = "household-a") -> dict:
 def test_resource_automation_ipc_lifecycle_and_restart(tmp_path: Path):
     server, _ = make_server(0, data_dir=tmp_path / "data", clock=lambda: NOW)
     try:
+        declared = _dispatch(server, "setup.household.people.add", {"name": "Sample Owner", "role": "owner"})
+        assert declared["ok"] and server.director.has_declared_owner
         created = _dispatch(
             server,
             "resource_automations.create",
@@ -138,6 +140,8 @@ def test_resource_automation_rejects_foreign_household_spec(tmp_path: Path):
 def test_task_deadline_reaches_the_durable_ipc_scheduler(tmp_path: Path):
     server, _ = make_server(0, data_dir=tmp_path / "data", clock=lambda: NOW)
     try:
+        declared = _dispatch(server, "setup.household.people.add", {"name": "Sample Owner", "role": "owner"})
+        assert declared["ok"] and server.director.has_declared_owner
         principal = server.identity.current_principal()
         created_task = server.tasks_service.create(
             server.identity.visible_scope_ids(),

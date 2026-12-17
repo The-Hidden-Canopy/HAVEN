@@ -99,6 +99,10 @@ public sealed partial class MainWindow
         else
         {
             panel.Children.Add(Text(GetString(result, "summary") ?? "Local evidence", "HavenBodyTextStyle"));
+            var asOf = GetString(bundle, "as_of");
+            if (!string.IsNullOrEmpty(asOf))
+                panel.Children.Add(Text($"Requested as of {asOf}; a historical snapshot is unavailable. "
+                    + "Results use currently stored records.", "HavenMetadataTextStyle"));
             var i = 0;
             foreach (var record in Enumerate(bundle, "slices"))
             {
@@ -106,16 +110,21 @@ public sealed partial class MainWindow
                     .Where(value => value.ValueKind == JsonValueKind.String)
                     .Select(value => value.GetString()));
                 var state = GetString(record, "claim_state");
+                var taskState = GetString(record, "task_state");
                 var heading = $"[{++i}] {GetString(record, "title") ?? "Record"}";
                 panel.Children.Add(Text(heading, "HavenBodyTextStyle"));
                 panel.Children.Add(Text(
                     $"{GetString(record, "domain")} | {GetString(record, "evidence_kind")} | {GetString(record, "freshness")}"
-                    + (string.IsNullOrEmpty(state) ? "" : $" | belief: {state}"),
+                    + (string.IsNullOrEmpty(state) ? "" : $" | belief: {state}")
+                    + (string.IsNullOrEmpty(taskState) ? "" : $" | task: {taskState}"),
                     "HavenMetadataTextStyle"));
                 panel.Children.Add(Text(GetString(record, "excerpt") ?? "",
                     "HavenBodyTextStyle"));
                 panel.Children.Add(Text(
                     $"Record: {GetString(record, "ref") ?? "unavailable"} | Sources: {(sources.Length == 0 ? "unavailable" : sources)}",
+                    "HavenMetadataTextStyle"));
+                panel.Children.Add(Text(
+                    $"Observed: {GetString(record, "observed_at") ?? "not recorded"} | Recorded: {GetString(record, "recorded_at") ?? "not recorded"}",
                     "HavenMetadataTextStyle"));
             }
             var unavailable = string.Join(", ", Enumerate(bundle, "unavailable_domains")

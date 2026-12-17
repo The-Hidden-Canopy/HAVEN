@@ -14,7 +14,7 @@ SHIPPED = ("README.md", "TASKS.md", "docs", "haven", "native", "scripts")
 TEXT_SUFFIXES = {".md", ".py", ".cs", ".xaml", ".js", ".html", ".css", ".json", ".ps1", ".bat", ".vbs", ".kt", ".txt"}
 SKIPPED_DIRS = {"bin", "obj", "node_modules", "__pycache__", ".gradle", "build"}
 
-MACHINE_PATH = re.compile(r"\b[A-Za-z]:[\\/](?:HiddenCanopy|Users[\\/](?!you\b|<))", re.IGNORECASE)
+MACHINE_PATH = re.compile(r"\b[A-Za-z]:[\\/](?!(?:Users[\\/]you\b|<))", re.IGNORECASE)
 RELATIVE_LINK = re.compile(r"\]\((\.\./[^)\s]*)")
 
 
