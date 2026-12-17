@@ -1,5 +1,23 @@
 # HAVEN
 
+[English](#english-overview) · [简体中文](#简体中文) · [日本語](#日本語) · [Français](#français)
+
+### English overview
+
+HAVEN is a local-first assistant for your computer, information, and connected home. It checks what it is authorized to do before acting, and integrations such as Home Assistant are optional.
+
+### 简体中文
+
+HAVEN 是面向个人电脑、个人信息和智能家居的本地优先助手。执行操作前会检查授权，Home Assistant 等集成可按需启用。
+
+### 日本語
+
+HAVEN は、PC や手元の情報、スマートホームを扱うローカルファーストのアシスタントです。操作の前に権限を確認し、Home Assistant などとの連携は必要に応じて有効にできます。
+
+### Français
+
+HAVEN est un assistant conçu pour fonctionner en local avec votre ordinateur, vos informations et votre maison connectée. Il vérifie ses autorisations avant d’agir. Les intégrations, dont Home Assistant, sont facultatives.
+
 HAVEN is a local-first assistant for your computer, your information, and the
 connected world around you. Home Assistant and other device protocols are
 providers inside that world, not a separate HAVEN product or mode.
